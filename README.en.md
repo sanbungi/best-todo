@@ -20,24 +20,13 @@ A self-hostable, single-user to-do app with an English and Japanese UI.
 
 ## ✨ Features
 
-Mix four kinds of items — tasks, memos, tables and documents — in a single list.
+Manage to-do tasks, memos, tables and documents in a single list.
 
-**📝 Write**
-
-- **Tasks** — steps, due dates, detailed notes, importance, and today's plan
-- **Documents** — Markdown with an Obsidian-like live preview. Create one from a task's notes in one click, and complete it just like a task
-- **Fast input** — `Enter` to add or save (`Shift + Enter` for a new line in memos)
-
-**🔍 Find and organize**
-
-- Search across all lists
-- Sort by due date, or reorder by drag and drop
-
-**🏠 On your own server**
-
-- **Same data everywhere** — connect to the same server from Web, Windows, Linux and Android
-- **Lightweight** — runs on just Node.js + SQLite. No external database, Docker image available
-- **Your data stays portable** — CSV import / export
+- **Tasks** — steps, due dates, notes, importance, today's plan
+- **Documents** — Notion-style Markdown linked to your tasks
+- **Sync across devices** — Web, Windows, Linux and Android
+- **Lightweight self-hosting** — Node.js + SQLite, Docker ready
+- **CSV import / export** — your data is always portable
 
 <img src="docs/assets/screenshot.png" alt="Best ToDo screenshot" width="860">
 
