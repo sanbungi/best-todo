@@ -2,8 +2,11 @@ FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
 COPY package.json ./
-COPY src/frontend.js src/frontend-server.js ./src/
+COPY src/frontend.js src/frontend-server.js src/build-info.js src/write-build-info.js ./src/
 COPY public ./public
+# Shown on the settings page; the build context has no .git to read them from.
+ARG BUILD_VERSION="" BUILD_COMMIT=""
+RUN BUILD_VERSION=$BUILD_VERSION BUILD_COMMIT=$BUILD_COMMIT node src/write-build-info.js
 USER node
 EXPOSE 8080
 CMD ["node", "src/frontend.js"]

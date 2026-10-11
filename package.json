@@ -24,6 +24,7 @@
       "electron/**",
       "public/**",
       "src/frontend-server.js",
+      "src/build-info.js",
       "package.json"
     ],
     "win": {

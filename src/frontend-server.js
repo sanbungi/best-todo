@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildInfo } from './build-info.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const types = {
@@ -34,7 +35,11 @@ export function createFrontendServer() {
         res.writeHead(404);
         return res.end();
       }
-      const content = await readFile(filename);
+      // Packaged builds ship build-info.json; a source checkout reports what git says.
+      const content =
+        name === 'build-info.json'
+          ? await readFile(filename).catch(() => JSON.stringify(buildInfo()))
+          : await readFile(filename);
       res.writeHead(200, {
         'Content-Type': types[path.extname(filename)],
         'Cache-Control': 'no-cache',

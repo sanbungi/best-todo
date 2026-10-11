@@ -30,11 +30,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # git describe に必要なタグと履歴
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      # npm version で package.json を書き換える前に、設定画面に出すビルド情報を書き出す
+      - run: node src/write-build-info.js
       - name: Version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -61,6 +66,9 @@ jobs:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: node src/write-build-info.js
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

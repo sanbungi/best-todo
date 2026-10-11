@@ -10,6 +10,8 @@ test-results/
 playwright-report/
 .DS_Store
 Thumbs.db
+# Written at packaging time by src/write-build-info.js
+/public/build-info.json
 
 # Android local settings and generated files
 /android/.gradle/

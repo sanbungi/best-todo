@@ -6,4 +6,8 @@ COPY src ./src
 RUN mkdir /data && chown node:node /data
 USER node
 EXPOSE 3000
+# Shown on the settings page (the build context has no .git). Last, so a new commit
+# does not invalidate the cached layers above.
+ARG BUILD_VERSION="" BUILD_COMMIT=""
+ENV BUILD_VERSION=$BUILD_VERSION BUILD_COMMIT=$BUILD_COMMIT
 CMD ["node", "server.js"]

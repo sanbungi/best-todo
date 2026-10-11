@@ -2113,6 +2113,26 @@ input[type='date'].control {
   text-align: right;
   overflow-wrap: anywhere;
 }
+.info-list dd code {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #2c2c2c;
+  color: #c8c8c8;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  user-select: all;
+}
+.panel-warning {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #6b5a2e;
+  border-radius: 8px;
+  background: #2e2918;
+  color: #e8d49a;
+  font-size: 13px;
+  line-height: 1.6;
+}
 .data-row {
   display: flex;
   align-items: center;
