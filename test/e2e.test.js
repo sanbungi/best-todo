@@ -190,7 +190,9 @@ test(
       await page.getByRole('textbox', { name: 'タスクを検索' }).fill('');
       const modes = page.getByRole('group', { name: '入力モード' });
       await modes.getByRole('button', { name: 'メモ' }).click();
-      await page.getByRole('textbox', { name: '新しいメモ' }).fill('買い物メモ\n袋を持っていく');
+      await page.getByRole('textbox', { name: '新しいメモ' }).fill('買い物メモ');
+      await page.getByRole('textbox', { name: '新しいメモ' }).press('Shift+Enter');
+      await page.getByRole('textbox', { name: '新しいメモ' }).pressSequentially('袋を持っていく');
       await modes.getByRole('button', { name: '表' }).click();
       await modes.getByRole('button', { name: 'メモ' }).click();
       assert.equal(
@@ -198,7 +200,7 @@ test(
         '買い物メモ\n袋を持っていく',
       );
       assert.equal(await page.locator('#add-form button[type="submit"]').count(), 0);
-      await page.getByRole('textbox', { name: '新しいメモ' }).press('Control+Enter');
+      await page.getByRole('textbox', { name: '新しいメモ' }).press('Enter');
       const memo = page.locator('article.entry-memo').filter({ hasText: '袋を持っていく' });
       await memo.waitFor();
       assert.equal(await memo.getByRole('button', { name: '完了にする' }).count(), 0);

@@ -1044,13 +1044,14 @@ function bind() {
     $('#new-memo').oninput = (e) => {
       state.drafts.memo = e.target.value;
     };
+    // Enter saves like the other modes; Shift + Enter inserts a line break.
     $('#new-memo').onkeydown = (e) => {
       if (
         e.key === 'Enter' &&
         !state.saving &&
         !e.isComposing &&
         e.keyCode !== 229 &&
-        (e.ctrlKey || e.metaKey)
+        !e.shiftKey
       ) {
         e.preventDefault();
         $('#add-form').requestSubmit();
