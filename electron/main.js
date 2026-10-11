@@ -60,6 +60,8 @@ function createWindow() {
     minWidth: 720,
     minHeight: 540,
     backgroundColor: '#f5f5f5',
+    // Windows はexeに埋め込まれたアイコンを使うが、Linux はウィンドウに明示しないと既定アイコンになる
+    icon: fileURLToPath(new URL('icon.png', import.meta.url)),
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
