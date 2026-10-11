@@ -16,6 +16,7 @@ import { demoMode, demoLimits, startDemo } from './demo.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { entryKind, entryCells } from './entry-validation.js';
+import { apiError, describe, requestLanguage, serverError } from './messages.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -86,12 +87,12 @@ const decode = (row) =>
     steps: JSON.parse(row.steps),
     cells: JSON.parse(row.cells),
   };
-function fail(status, message) {
-  throw Object.assign(new Error(message), { status });
+function fail(status, key, params) {
+  throw apiError(status, key, params);
 }
 function cleanText(value, name, max = 500, empty = false) {
   if (typeof value !== 'string' || value.length > max || (!empty && !value.trim()))
-    fail(400, `${name}が不正です`);
+    fail(400, 'invalidField', { field: name });
   return value.trim();
 }
 function date(value) {
@@ -102,30 +103,30 @@ function date(value) {
     !Number.isFinite(Date.parse(value)) ||
     new Date(value).toISOString().slice(0, 10) !== value
   )
-    fail(400, '日付が不正です');
+    fail(400, 'invalidDate');
   return value;
 }
 async function body(req, maxBytes = 100000) {
   let data = '';
   for await (const part of req) {
     data += part;
-    if (Buffer.byteLength(data) > maxBytes) fail(413, 'データが大きすぎます');
+    if (Buffer.byteLength(data) > maxBytes) fail(413, 'payloadTooLarge');
   }
   try {
     const v = JSON.parse(data);
     if (!v || Array.isArray(v) || typeof v !== 'object') throw Error();
     return v;
   } catch {
-    fail(400, 'JSONが不正です');
+    fail(400, 'invalidJson');
   }
 }
 function demoQuota(table, adding = 1) {
   if (!demoMode || !adding) return;
   if (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n + adding > demoLimits[table])
-    fail(403, 'デモ環境の上限に達しました。リセットまでお待ちください');
+    fail(403, 'demoLimit');
 }
 function listExists(id) {
-  if (!db.prepare('SELECT id FROM lists WHERE id=?').get(id)) fail(404, 'リストがありません');
+  if (!db.prepare('SELECT id FROM lists WHERE id=?').get(id)) fail(404, 'listNotFound');
 }
 export const server = http.createServer(async (req, res) => {
   const send = (status, data) => {
@@ -142,10 +143,12 @@ export const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       res.setHeader('Vary', 'Origin');
       if (req.headers.origin) {
-        if (!allowedOrigins.includes(req.headers.origin))
-          fail(403, 'このアクセス元は許可されていません');
+        if (!allowedOrigins.includes(req.headers.origin)) fail(403, 'originNotAllowed');
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Authorization, Content-Type, Accept-Language',
+        );
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       }
       if (method === 'OPTIONS') {
@@ -154,7 +157,7 @@ export const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/health' && method === 'GET') return send(200, { status: 'ok' });
       if (p === '/api/demo' && method === 'GET') {
-        if (!demoMode) fail(404, 'APIが見つかりません');
+        if (!demoMode) fail(404, 'apiNotFound');
         return send(200, { ...demoCredentials, nextResetAt: nextDemoResetAt() });
       }
       if (p === '/api/auth/login' && method === 'POST') {
@@ -172,12 +175,11 @@ export const server = http.createServer(async (req, res) => {
         ((p === '/api/auth/session' && method === 'PATCH') ||
           (p === '/api/auth/sessions/revoke' && method === 'POST'))
       )
-        fail(403, 'デモ環境ではセッション設定を変更できません');
+        fail(403, 'demoSessionLocked');
       if (p === '/api/auth/session' && method === 'PATCH') {
         const b = await body(req);
         const hours = Number(b.sessionTtlHours);
-        if (!Number.isFinite(hours) || hours < 1 || hours > 24 * 365)
-          fail(400, 'ログイン維持時間は1〜8760時間で指定してください');
+        if (!Number.isFinite(hours) || hours < 1 || hours > 24 * 365) fail(400, 'sessionTtlRange');
         db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(
           'sessionTtlHours',
           String(hours),
@@ -189,33 +191,32 @@ export const server = http.createServer(async (req, res) => {
       if (p === '/api/import' && method === 'POST') {
         const b = await body(req, 10000000);
         if (!Array.isArray(b.items) || !b.items.length || b.items.length > 10000)
-          fail(400, '1〜10000件の項目を指定してください');
+          fail(400, 'importCount');
         const items = b.items.map((item, i) => {
           try {
-            if (!item || typeof item !== 'object') fail(400, '項目が不正です');
-            const list = cleanText(item.list, 'リスト名', 100);
+            if (!item || typeof item !== 'object') fail(400, 'invalidItem');
+            const list = cleanText(item.list, 'listName', 100);
             const kind = entryKind(item.kind);
             const cells = entryCells(item.cells, kind);
-            const note = cleanText(item.note, 'メモ', 10000, kind !== 'memo');
+            const note = cleanText(item.note, 'note', 10000, kind !== 'memo');
             const title =
               kind === 'memo'
                 ? note.slice(0, 500)
                 : kind === 'table'
                   ? cells.filter(Boolean).join(' | ').slice(0, 500)
-                  : cleanText(item.title, 'タスク名');
+                  : cleanText(item.title, 'title');
             if (
               typeof item.completed !== 'boolean' ||
               typeof item.important !== 'boolean' ||
               (kind !== 'task' && item.completed)
             )
-              fail(400, '完了・重要の値が不正です');
-            if (!Array.isArray(item.steps) || item.steps.length > 100)
-              fail(400, 'ステップが不正です');
+              fail(400, 'invalidFlags');
+            if (!Array.isArray(item.steps) || item.steps.length > 100) fail(400, 'invalidSteps');
             const steps = item.steps.map((s) => {
-              if (!s || typeof s.completed !== 'boolean') fail(400, 'ステップが不正です');
+              if (!s || typeof s.completed !== 'boolean') fail(400, 'invalidSteps');
               return {
                 id: randomUUID(),
-                title: cleanText(s.title, 'ステップ'),
+                title: cleanText(s.title, 'step'),
                 completed: s.completed,
               };
             });
@@ -231,7 +232,7 @@ export const server = http.createServer(async (req, res) => {
               dueDate: date(item.dueDate),
             };
           } catch (e) {
-            fail(400, `${i + 2}行目: ${e.message}`);
+            fail(400, 'importRow', { row: i + 2, cause: e });
           }
         });
         if (demoMode) {
@@ -293,7 +294,7 @@ export const server = http.createServer(async (req, res) => {
         demoQuota('lists');
         const item = {
           id: randomUUID(),
-          name: listDate ? listDate.replaceAll('-', '/') : cleanText(b.name, 'リスト名', 100),
+          name: listDate ? listDate.replaceAll('-', '/') : cleanText(b.name, 'listName', 100),
         };
         db.prepare('INSERT INTO lists (id,name,listDate) VALUES (?,?,?)').run(
           item.id,
@@ -309,15 +310,15 @@ export const server = http.createServer(async (req, res) => {
         if (method === 'PATCH') {
           const b = await body(req);
           const next = { ...db.prepare('SELECT * FROM lists WHERE id=?').get(id) };
-          if ('name' in b) next.name = cleanText(b.name, 'リスト名', 100);
-          if ('icon' in b) next.icon = cleanText(b.icon, 'アイコン', 8);
+          if ('name' in b) next.name = cleanText(b.name, 'listName', 100);
+          if ('icon' in b) next.icon = cleanText(b.icon, 'icon', 8);
           if ('color' in b) {
             if (typeof b.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(b.color))
-              fail(400, '色が不正です');
+              fail(400, 'invalidColor');
             next.color = b.color;
           }
           if ('pinned' in b) {
-            if (typeof b.pinned !== 'boolean') fail(400, 'ピン留めの値が不正です');
+            if (typeof b.pinned !== 'boolean') fail(400, 'invalidPinned');
             next.pinned = Number(b.pinned);
           }
           db.prepare('UPDATE lists SET name=?,icon=?,color=?,pinned=? WHERE id=?').run(
@@ -341,16 +342,15 @@ export const server = http.createServer(async (req, res) => {
         );
       if (p === '/api/tasks/reorder' && method === 'POST') {
         const b = await body(req);
-        const id = cleanText(b.id, '移動する項目ID'),
-          targetId = cleanText(b.targetId, '移動先の項目ID');
+        const id = cleanText(b.id, 'sourceId'),
+          targetId = cleanText(b.targetId, 'targetId');
         if (!['before', 'after'].includes(b.position) || id === targetId)
-          fail(400, '移動先が不正です');
+          fail(400, 'invalidMoveTarget');
         const rows = db.prepare('SELECT * FROM tasks ORDER BY sortOrder, rowid').all();
         const source = rows.find((row) => row.id === id),
           target = rows.find((row) => row.id === targetId);
-        if (!source || !target) fail(404, '項目がありません');
-        if (source.completed !== target.completed)
-          fail(400, '完了状態が同じ項目の間で並べ替えてください');
+        if (!source || !target) fail(404, 'itemNotFound');
+        if (source.completed !== target.completed) fail(400, 'reorderMixedCompletion');
         const ordered = rows.filter((row) => row.id !== id);
         ordered.splice(
           ordered.findIndex((row) => row.id === targetId) + (b.position === 'after' ? 1 : 0),
@@ -373,18 +373,18 @@ export const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/tasks' && method === 'POST') {
         const b = await body(req);
-        const listId = cleanText(b.listId, 'リストID');
+        const listId = cleanText(b.listId, 'listId');
         listExists(listId);
         demoQuota('tasks');
         const kind = entryKind(b.kind),
           cells = entryCells(b.cells ?? [], kind);
-        const note = cleanText(b.note ?? '', 'メモ', 10000, kind !== 'memo');
+        const note = cleanText(b.note ?? '', 'note', 10000, kind !== 'memo');
         const title =
           kind === 'memo'
             ? note.slice(0, 500)
             : kind === 'table'
               ? cells.filter(Boolean).join(' | ').slice(0, 500)
-              : cleanText(b.title, 'タスク名');
+              : cleanText(b.title, 'title');
         const id = randomUUID();
         db.prepare(
           'INSERT INTO tasks (id,listId,title,important,myDay,dueDate,createdAt,kind,cells,note) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -410,7 +410,7 @@ export const server = http.createServer(async (req, res) => {
       if (tm) {
         const id = tm[1];
         const old = decode(db.prepare('SELECT * FROM tasks WHERE id=?').get(id));
-        if (!old) fail(404, 'タスクがありません');
+        if (!old) fail(404, 'taskNotFound');
         if (method === 'DELETE') {
           db.prepare('DELETE FROM tasks WHERE id=?').run(id);
           return send(200, { deleted: true });
@@ -422,30 +422,30 @@ export const server = http.createServer(async (req, res) => {
             if (['title', 'note', 'listId'].includes(key))
               next[key] = cleanText(b[key], key, key === 'note' ? 10000 : 500, key === 'note');
             else if (['completed', 'important'].includes(key)) {
-              if (typeof b[key] !== 'boolean') fail(400, '真偽値が必要です');
+              if (typeof b[key] !== 'boolean') fail(400, 'booleanRequired');
               next[key] = b[key];
             } else if (['dueDate', 'myDay'].includes(key)) next[key] = date(b[key]);
             else if (key === 'cells') next.cells = entryCells(b.cells, old.kind);
             else if (key === 'steps') {
-              if (!Array.isArray(b.steps) || b.steps.length > 100) fail(400, 'ステップが不正です');
+              if (!Array.isArray(b.steps) || b.steps.length > 100) fail(400, 'invalidSteps');
               next.steps = b.steps.map((s) => {
-                if (!s || typeof s.completed !== 'boolean') fail(400, 'ステップが不正です');
+                if (!s || typeof s.completed !== 'boolean') fail(400, 'invalidSteps');
                 return {
-                  id: cleanText(s.id, 'ID', 100),
-                  title: cleanText(s.title, 'ステップ'),
+                  id: cleanText(s.id, 'id', 100),
+                  title: cleanText(s.title, 'step'),
                   completed: s.completed,
                 };
               });
-            } else fail(400, '未対応のフィールドです');
+            } else fail(400, 'unsupportedField');
           }
           listExists(next.listId);
           if (next.kind === 'memo') {
-            next.note = cleanText(next.note, 'メモ', 10000);
+            next.note = cleanText(next.note, 'note', 10000);
             next.title = next.note.slice(0, 500);
           }
           if (next.kind === 'table')
             next.title = next.cells.filter(Boolean).join(' | ').slice(0, 500);
-          if (next.kind !== 'task' && next.completed) fail(400, '完了にできるのはタスクだけです');
+          if (next.kind !== 'task' && next.completed) fail(400, 'onlyTasksComplete');
           db.prepare(
             'UPDATE tasks SET listId=?,title=?,completed=?,important=?,myDay=?,dueDate=?,note=?,steps=?,cells=? WHERE id=?',
           ).run(
@@ -463,13 +463,14 @@ export const server = http.createServer(async (req, res) => {
           return send(200, next);
         }
       }
-      fail(404, 'APIが見つかりません');
+      fail(404, 'apiNotFound');
     }
-    fail(404, 'APIが見つかりません');
+    fail(404, 'apiNotFound');
   } catch (error) {
     if (!error.status) console.error(error);
+    const lang = requestLanguage(req.headers['accept-language']);
     send(error.status || 500, {
-      error: error.status ? error.message : 'サーバーエラーが発生しました',
+      error: error.status ? describe(error, lang) : serverError(lang),
     });
   }
 });

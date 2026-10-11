@@ -13,7 +13,14 @@ test('shared frontend serves source files with security headers and rejects priv
     server.closeAllConnections();
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  for (const name of ['index.html', 'app.js', 'style.css', 'task-utils.js', 'reorder.js']) {
+  for (const name of [
+    'index.html',
+    'app.js',
+    'style.css',
+    'task-utils.js',
+    'reorder.js',
+    'i18n.js',
+  ]) {
     const response = await fetch(`${origin}/${name}`);
     assert.equal(response.status, 200);
     assert.equal(

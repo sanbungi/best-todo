@@ -23,7 +23,7 @@ test(
           : { args: [root, `--user-data-dir=${userData}`] },
       );
       const page = await desktop.firstWindow();
-      await page.getByRole('button', { name: 'ログイン', exact: true }).waitFor();
+      await page.getByRole('button', { name: /^(ログイン|Sign in)$/ }).waitFor();
       assert.equal(new URL(page.url()).origin, 'http://127.0.0.1:17880');
       assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
       const preferences = await desktop.evaluate(({ BrowserWindow }) => {

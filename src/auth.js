@@ -1,5 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { demoMode } from './demo.js';
+import { apiError } from './messages.js';
 
 // The demo publishes its credentials, so they may be short and default to demo / demo.
 const username = process.env.AUTH_USERNAME || (demoMode ? 'demo' : '');
@@ -29,8 +30,7 @@ let failures = 0;
 let blockedUntil = 0;
 export function login(name, secret) {
   const now = Date.now();
-  if (now < blockedUntil)
-    throw Object.assign(new Error('しばらく待って再試行してください'), { status: 429 });
+  if (now < blockedUntil) throw apiError(429, 'tooManyAttempts');
   const valid =
     typeof name === 'string' &&
     typeof secret === 'string' &&
@@ -43,7 +43,7 @@ export function login(name, secret) {
       blockedUntil = now + 60000;
       failures = 0;
     }
-    throw Object.assign(new Error('ユーザー名またはパスワードが違います'), { status: 401 });
+    throw apiError(401, 'badCredentials');
   }
   failures = 0;
   prune(now);
@@ -55,8 +55,7 @@ export function login(name, secret) {
 }
 export function authorize(req) {
   const token = req.headers.authorization?.replace(/^Bearer /, '');
-  if (!token || (sessions.get(token) || 0) <= Date.now())
-    throw Object.assign(new Error('ログインしてください'), { status: 401 });
+  if (!token || (sessions.get(token) || 0) <= Date.now()) throw apiError(401, 'loginRequired');
   return token;
 }
 export function logout(token) {

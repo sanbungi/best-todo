@@ -67,7 +67,10 @@ test(
         });
       });
       browser = await chromium.launch({ channel: 'chrome', headless: true });
-      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      const page = await browser.newPage({
+        viewport: { width: 1280, height: 800 },
+        locale: 'ja-JP',
+      });
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(frontendUrl);
@@ -301,6 +304,33 @@ test(
       assert.equal(await page.locator('[data-backend-origin]').textContent(), base);
       await page.getByRole('button', { name: 'ログアウト', exact: true }).click();
       await page.getByRole('heading', { name: 'バックエンドにログイン', exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+
+      // An English browser starts in English; the choice can be changed and is remembered.
+      const en = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+      en.on('pageerror', (error) => errors.push(error.message));
+      await en.goto(frontendUrl);
+      await en.getByRole('heading', { name: 'Sign in to your backend', exact: true }).waitFor();
+      assert.equal(await en.locator('html').getAttribute('lang'), 'en');
+      await en.getByLabel('Backend URL').fill(base);
+      await en.getByLabel('Language').selectOption('ja');
+      await en.getByRole('button', { name: 'ログイン', exact: true }).waitFor();
+      assert.equal(await en.getByLabel('Backend URL').inputValue(), base);
+      await en.getByLabel('言語').selectOption('en');
+      await en.getByLabel('Username').fill('tester');
+      await en.getByLabel('Password').fill('wrong-password');
+      await en.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await en.locator('#toast', { hasText: 'Incorrect username or password' }).waitFor();
+      await en.getByLabel('Password').fill('test-password-123');
+      await en.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await en.getByRole('textbox', { name: 'New task' }).waitFor();
+      await en.locator('[data-view="server"]').click();
+      await en.getByRole('heading', { name: 'Server settings', exact: true }).waitFor();
+      await en.getByLabel('Language').selectOption('ja');
+      await en.getByRole('heading', { name: 'サーバー管理', exact: true }).waitFor();
+      await en.reload();
+      await en.getByRole('textbox', { name: '新しいタスク' }).waitFor();
+      assert.equal(await en.locator('html').getAttribute('lang'), 'ja');
       assert.deepEqual(errors, []);
     } finally {
       await browser?.close();

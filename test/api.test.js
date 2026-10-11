@@ -141,6 +141,19 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     await req('/tasks/' + t.id, 'PATCH', { dueDate: '2026-02-30' }, 400);
     await req('/tasks/' + t.id, 'PATCH', { completed: 'true' }, 400);
     await req('/tasks', 'POST', { title: ' ', listId: l.id }, 400);
+    const invalidTitle = (language) =>
+      fetch(base + '/api/tasks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + token,
+          ...(language ? { 'Accept-Language': language } : {}),
+        },
+        body: JSON.stringify({ title: ' ', listId: l.id }),
+      }).then((r) => r.json());
+    assert.equal((await invalidTitle()).error, 'タスク名が不正です');
+    assert.equal((await invalidTitle('en-US,en;q=0.9')).error, 'Invalid task name');
+    assert.equal((await invalidTitle('fr, ja;q=0.5')).error, 'タスク名が不正です');
     await req('/tasks', 'POST', { title: 'test', listId: 'missing' }, 404);
     await req('/lists/inbox', 'DELETE');
     const denied = await fetch(base + '/api/lists', {

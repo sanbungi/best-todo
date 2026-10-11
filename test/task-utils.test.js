@@ -10,6 +10,7 @@ import {
   formatDue,
 } from '../public/task-utils.js';
 import { entryKind, entryCells } from '../src/entry-validation.js';
+import { detectLanguage, dictionaries, setLanguage, t } from '../public/i18n.js';
 
 test('dated lists lead on their day and move behind normal lists afterwards', () => {
   const lists = [
@@ -164,4 +165,30 @@ test('entry validation allows variable columns but rejects empty or malformed ro
 test('search includes every table column, including content beyond the title preview', () => {
   const row = { ...tasks[0], kind: 'table', title: '先頭列', cells: ['先頭列', 'スーパー'] };
   assert.deepEqual(visibleTasks([row], { view: 'ideas', query: 'スーパー' }).active, [row]);
+});
+
+test('the browser language picks the UI language, falling back to English', () => {
+  assert.equal(detectLanguage(['ja-JP', 'en-US']), 'ja');
+  assert.equal(detectLanguage(['en-GB', 'ja']), 'en');
+  assert.equal(detectLanguage(['fr-FR', 'ja']), 'ja');
+  assert.equal(detectLanguage(['fr-FR']), 'en');
+  assert.equal(detectLanguage([]), 'en');
+});
+
+test('every Japanese string has an English translation', () => {
+  assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries.ja).sort());
+});
+
+test('English formats due dates and counts in English', () => {
+  setLanguage('en');
+  try {
+    assert.equal(formatDue('2026-10-02', '2026-10-02'), 'Today');
+    assert.equal(formatDue('2026-10-05', '2026-10-02'), 'Mon, Oct 5');
+    assert.equal(formatDue('2027-01-04', '2026-10-02'), 'Mon, Jan 4, 2027');
+    assert.equal(t('itemCount', { n: 1 }), '1 item');
+    assert.equal(t('itemCount', { n: 3 }), '3 items');
+    assert.equal(t('deleteEntry', { kind: t('kindMemo') }), 'Delete memo');
+  } finally {
+    setLanguage('ja');
+  }
 });

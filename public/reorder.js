@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // Move relative to another visible item so filtered-out items are never lost.
 export function bindReordering(container, enabled, move) {
   let dragged = null,
@@ -22,7 +24,7 @@ export function bindReordering(container, enabled, move) {
   for (const row of rows) {
     row.draggable = enabled;
     const handle = row.querySelector('.task-content');
-    handle.title = enabled ? 'ドラッグで並べ替え（Alt + ↑↓でも移動）' : '';
+    handle.title = enabled ? t('dragToReorder') : '';
     row.addEventListener('dragstart', (event) => {
       if (!enabled || busy) {
         event.preventDefault();

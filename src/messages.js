@@ -1,0 +1,128 @@
+// API error messages. Errors carry a key so each response can use the client's language;
+// clients that send no Accept-Language keep getting Japanese, as before.
+const catalog = {
+  ja: {
+    invalidField: '{field}が不正です',
+    invalidDate: '日付が不正です',
+    payloadTooLarge: 'データが大きすぎます',
+    invalidJson: 'JSONが不正です',
+    demoLimit: 'デモ環境の上限に達しました。リセットまでお待ちください',
+    listNotFound: 'リストがありません',
+    originNotAllowed: 'このアクセス元は許可されていません',
+    apiNotFound: 'APIが見つかりません',
+    demoSessionLocked: 'デモ環境ではセッション設定を変更できません',
+    sessionTtlRange: 'ログイン維持時間は1〜8760時間で指定してください',
+    importCount: '1〜10000件の項目を指定してください',
+    invalidItem: '項目が不正です',
+    invalidFlags: '完了・重要の値が不正です',
+    invalidSteps: 'ステップが不正です',
+    importRow: '{row}行目: {cause}',
+    invalidColor: '色が不正です',
+    invalidPinned: 'ピン留めの値が不正です',
+    invalidMoveTarget: '移動先が不正です',
+    itemNotFound: '項目がありません',
+    reorderMixedCompletion: '完了状態が同じ項目の間で並べ替えてください',
+    taskNotFound: 'タスクがありません',
+    booleanRequired: '真偽値が必要です',
+    unsupportedField: '未対応のフィールドです',
+    onlyTasksComplete: '完了にできるのはタスクだけです',
+    serverError: 'サーバーエラーが発生しました',
+    tooManyAttempts: 'しばらく待って再試行してください',
+    badCredentials: 'ユーザー名またはパスワードが違います',
+    loginRequired: 'ログインしてください',
+    invalidKind: '種類はタスク・メモ・表のいずれかにしてください',
+    tableColumnCount: '表の列数は1〜20列にしてください',
+    cellsOnlyForTables: '列を保存できるのは表モードだけです',
+    cellTooLong: '各列は500文字以内で入力してください',
+    cellsEmpty: '少なくとも1列に内容を入力してください',
+  },
+  en: {
+    invalidField: 'Invalid {field}',
+    invalidDate: 'Invalid date',
+    payloadTooLarge: 'The request is too large',
+    invalidJson: 'Invalid JSON',
+    demoLimit: 'The demo limit has been reached. Please wait for the next reset',
+    listNotFound: 'List not found',
+    originNotAllowed: 'This origin is not allowed',
+    apiNotFound: 'API not found',
+    demoSessionLocked: 'Session settings cannot be changed in the demo',
+    sessionTtlRange: 'Session length must be between 1 and 8760 hours',
+    importCount: 'Provide between 1 and 10000 items',
+    invalidItem: 'Invalid item',
+    invalidFlags: 'Invalid completed or important value',
+    invalidSteps: 'Invalid steps',
+    importRow: 'Row {row}: {cause}',
+    invalidColor: 'Invalid color',
+    invalidPinned: 'Invalid pinned value',
+    invalidMoveTarget: 'Invalid move target',
+    itemNotFound: 'Item not found',
+    reorderMixedCompletion:
+      'Items can only be reordered among items with the same completion state',
+    taskNotFound: 'Task not found',
+    booleanRequired: 'A boolean value is required',
+    unsupportedField: 'Unsupported field',
+    onlyTasksComplete: 'Only tasks can be completed',
+    serverError: 'A server error occurred',
+    tooManyAttempts: 'Too many attempts. Please wait and try again',
+    badCredentials: 'Incorrect username or password',
+    loginRequired: 'Please sign in',
+    invalidKind: 'Kind must be task, memo or table',
+    tableColumnCount: 'Tables must have between 1 and 20 columns',
+    cellsOnlyForTables: 'Only tables can have columns',
+    cellTooLong: 'Each column must be 500 characters or fewer',
+    cellsEmpty: 'Fill in at least one column',
+  },
+};
+const fields = {
+  ja: {
+    listName: 'リスト名',
+    note: 'メモ',
+    title: 'タスク名',
+    step: 'ステップ',
+    icon: 'アイコン',
+    sourceId: '移動する項目ID',
+    targetId: '移動先の項目ID',
+    listId: 'リストID',
+    id: 'ID',
+  },
+  en: {
+    listName: 'list name',
+    note: 'note',
+    title: 'task name',
+    step: 'step',
+    icon: 'icon',
+    sourceId: 'item ID to move',
+    targetId: 'target item ID',
+    listId: 'list ID',
+    id: 'ID',
+  },
+};
+
+function format(lang, key, params = {}) {
+  const values = { ...params };
+  if (values.field) values.field = fields[lang][values.field] ?? values.field;
+  if (values.cause) values.cause = describe(values.cause, lang);
+  return catalog[lang][key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+}
+
+export function apiError(status, key, params) {
+  return Object.assign(new Error(format('ja', key, params)), { status, key, params });
+}
+
+export function describe(error, lang) {
+  return error.key ? format(lang, error.key, error.params) : error.message;
+}
+
+// Takes the first supported language in the client's preference order.
+export function requestLanguage(header = '') {
+  for (const part of header.split(',')) {
+    const tag = part.split(';')[0].trim().toLowerCase();
+    if (tag.startsWith('ja')) return 'ja';
+    if (tag.startsWith('en')) return 'en';
+  }
+  return 'ja';
+}
+
+export function serverError(lang) {
+  return catalog[lang].serverError;
+}

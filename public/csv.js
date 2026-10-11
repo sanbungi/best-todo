@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export const columns = [
   'list',
   'kind',
@@ -69,35 +71,33 @@ export function importCsv(text) {
       if (c === '\r' && text[i + 1] === '\n') i++;
     } else if (c === '"' && !cell && !closed) quoted = true;
     else {
-      if (closed || c === '"') throw Error('CSVの引用符が不正です');
+      if (closed || c === '"') throw Error(t('csvBadQuote'));
       cell += c;
     }
   }
-  if (quoted) throw Error('CSVの引用符が閉じられていません');
+  if (quoted) throw Error(t('csvUnclosedQuote'));
   if (cell || row.length || closed) {
     push();
     rows.push(row);
   }
   const header = rows.shift() || [];
-  if (header.join(',') !== columns.join(','))
-    throw Error('CSVのヘッダーが不正です。エクスポートしたCSVを使用してください');
+  if (header.join(',') !== columns.join(',')) throw Error(t('csvBadHeader'));
   return rows
     .filter((r) => r.some(Boolean))
     .map((r, index) => {
       try {
-        if (r.length !== columns.length) throw Error('列数が不正です');
+        if (r.length !== columns.length) throw Error(t('csvColumnCount'));
         const item = Object.fromEntries(
           columns.map((key, i) => [key, r[i].replace(/^'(?=[=+\-@\t\r\n'])/, '')]),
         );
         for (const key of ['completed', 'important']) {
-          if (!['true', 'false', ''].includes(item[key]))
-            throw Error(key + 'はtrue/falseで指定してください');
+          if (!['true', 'false', ''].includes(item[key])) throw Error(t('csvBoolean', { key }));
           item[key] = item[key] === 'true';
         }
         for (const key of ['cells', 'steps']) item[key] = JSON.parse(item[key] || '[]');
         return item;
       } catch (e) {
-        throw Error(`CSV ${index + 2}行目: ${e.message}`);
+        throw Error(t('csvRow', { row: index + 2, message: e.message }));
       }
     });
 }

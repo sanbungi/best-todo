@@ -2187,3 +2187,20 @@ input[type='date'].control {
     flex: 1 1 auto;
   }
 }
+.language-picker,
+.login-form .language-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #c8c8c8;
+}
+.login-form .language-picker {
+  justify-content: flex-end;
+}
+.language-picker .control,
+.login-form .language-picker .control {
+  width: auto;
+  margin: 0;
+  padding: 6px 10px;
+}

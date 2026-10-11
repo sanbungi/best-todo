@@ -5,6 +5,27 @@ import { createFrontendServer } from '../src/frontend-server.js';
 // A stable origin keeps browser storage and the backend CORS allowlist predictable.
 const origin = 'http://127.0.0.1:17880';
 const development = !app.isPackaged && process.argv.includes('--dev');
+// Native menus and dialogs follow the OS language; the page has its own language setting.
+const nativeText = {
+  ja: {
+    file: 'ファイル',
+    quit: '終了',
+    edit: '編集',
+    view: '表示',
+    reload: '再読み込み',
+    startFailed: 'Best ToDoを起動できません',
+    portInUse: 'ポート17880が使用されています。使用中のアプリを終了して再起動してください。',
+  },
+  en: {
+    file: 'File',
+    quit: 'Quit',
+    edit: 'Edit',
+    view: 'View',
+    reload: 'Reload',
+    startFailed: 'Best ToDo could not start',
+    portInUse: 'Port 17880 is in use. Quit the app using it and start Best ToDo again.',
+  },
+};
 let server;
 let window;
 let watcher;
@@ -57,6 +78,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    const text = nativeText[app.getLocale().startsWith('ja') ? 'ja' : 'en'];
     try {
       session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
         callback(false),
@@ -65,9 +87,9 @@ if (!app.requestSingleInstanceLock()) {
       session.defaultSession.on('will-download', (event) => event.preventDefault());
       Menu.setApplicationMenu(
         Menu.buildFromTemplate([
-          { label: 'ファイル', submenu: [{ role: 'quit', label: '終了' }] },
+          { label: text.file, submenu: [{ role: 'quit', label: text.quit }] },
           {
-            label: '編集',
+            label: text.edit,
             submenu: [
               { role: 'undo' },
               { role: 'redo' },
@@ -79,9 +101,9 @@ if (!app.requestSingleInstanceLock()) {
             ],
           },
           {
-            label: '表示',
+            label: text.view,
             submenu: [
-              { role: 'reload', label: '再読み込み' },
+              { role: 'reload', label: text.reload },
               { role: 'resetZoom' },
               { role: 'zoomIn' },
               { role: 'zoomOut' },
@@ -107,10 +129,8 @@ if (!app.requestSingleInstanceLock()) {
       }
     } catch (error) {
       dialog.showErrorBox(
-        'Best ToDoを起動できません',
-        error.code === 'EADDRINUSE'
-          ? 'ポート17880が使用されています。使用中のアプリを終了して再起動してください。'
-          : error.message,
+        text.startFailed,
+        error.code === 'EADDRINUSE' ? text.portInUse : error.message,
       );
       app.quit();
     }
