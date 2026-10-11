@@ -1049,7 +1049,7 @@ function bind() {
           kind: mode,
           listId: smartView ? 'inbox' : state.view,
         });
-        state.tasks.push(task);
+        state.tasks.unshift(task);
         state.query = '';
         if (mode === 'table') state.drafts.cells = state.drafts.cells.map(() => '');
         else state.drafts[mode] = '';

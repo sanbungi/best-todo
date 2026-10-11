@@ -400,8 +400,9 @@ export const server = http.createServer(async (req, res) => {
           JSON.stringify(cells),
           note,
         );
+        // New entries go to the top. Stay below zero: sortOrder=0 is renumbered to rowid at startup.
         db.prepare(
-          'UPDATE tasks SET sortOrder=(SELECT COALESCE(MAX(sortOrder),0)+1 FROM tasks) WHERE id=?',
+          'UPDATE tasks SET sortOrder=(SELECT MIN(COALESCE(MIN(sortOrder),0),0)-1 FROM tasks) WHERE id=?',
         ).run(id);
         return send(201, decode(db.prepare('SELECT * FROM tasks WHERE id=?').get(id)));
       }

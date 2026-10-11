@@ -51,7 +51,7 @@ export function visibleTasks(tasks, { view, query = '', sort = 'created' }) {
         ? entryText(a).localeCompare(entryText(b), 'ja')
         : sort === 'due'
           ? (a.dueDate || '9999').localeCompare(b.dueDate || '9999')
-          : a.createdAt.localeCompare(b.createdAt),
+          : b.createdAt.localeCompare(a.createdAt),
   );
   return {
     active: sorted.filter((task) => !task.completed),

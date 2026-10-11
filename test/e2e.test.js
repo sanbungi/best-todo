@@ -238,7 +238,7 @@ test(
       await memo.waitFor();
       await table.getByText('250円', { exact: true }).waitFor();
       assert.equal(await table.locator('.table-cell').count(), 3);
-      // Drag a table row before a memo, then verify the saved order after reload.
+      // New entries start at the top, so the table sits above the memo. Drag the memo before it, then verify the saved order after reload.
       const transfer = await page.evaluateHandle(() => new DataTransfer());
       await table.dispatchEvent('dragstart', { dataTransfer: transfer });
       assert.equal(await table.evaluate((row) => getComputedStyle(row).opacity), '1');
@@ -250,7 +250,7 @@ test(
       const moved = page.waitForResponse(
         (response) => response.url().endsWith('/api/tasks/reorder') && response.status() === 200,
       );
-      await table.locator('.task-content').dragTo(memo, { targetPosition: { x: 40, y: 5 } });
+      await memo.locator('.task-content').dragTo(table, { targetPosition: { x: 40, y: 5 } });
       await moved;
       await page.reload();
       await table.waitFor();
@@ -259,7 +259,7 @@ test(
       const order = await page
         .locator('article[data-item-id]')
         .evaluateAll((rows) => rows.map((row) => row.dataset.itemId));
-      assert.ok(order.indexOf(tableId) < order.indexOf(memoId));
+      assert.ok(order.indexOf(memoId) < order.indexOf(tableId));
       await page.getByRole('combobox', { name: '並び替え', exact: true }).selectOption('title');
       assert.equal(await table.getAttribute('draggable'), 'false');
       await page.getByRole('combobox', { name: '並び替え', exact: true }).selectOption('manual');

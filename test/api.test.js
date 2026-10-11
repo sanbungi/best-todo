@@ -117,6 +117,12 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     assert.equal(memo.note, '買い物のメモ\n忘れずに');
     assert.deepEqual(table.cells, ['バナナ', '200円', 'スーパー']);
     await req('/tasks/' + table.id, 'PATCH', { cells: ['バナナ', '250円', 'スーパー', '2本'] });
+    const newest = await req('/tasks');
+    assert.deepEqual(
+      newest.slice(0, 2).map((x) => x.id),
+      [table.id, memo.id],
+      'new entries are listed first',
+    );
     await req('/tasks/' + memo.id, 'PATCH', { note: '更新したメモ' });
     await req('/tasks/' + memo.id, 'PATCH', { note: ' ' }, 400);
     await req('/tasks/' + table.id, 'PATCH', { cells: [] }, 400);

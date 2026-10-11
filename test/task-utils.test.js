@@ -128,14 +128,14 @@ test('due sort places undated tasks after dated tasks', () => {
 });
 
 test('manual ordering uses persisted positions independently of creation dates', () => {
-  const entries = tasks.map((t, i) => ({ ...t, sortOrder: 3 - i }));
+  const entries = tasks.map((t, i) => ({ ...t, sortOrder: i }));
   assert.deepEqual(
     visibleTasks(entries, { view: 'ideas', sort: 'manual' }).active.map((t) => t.id),
-    ['c', 'a'],
+    ['a', 'c'],
   );
   assert.deepEqual(
     visibleTasks(entries, { view: 'ideas', sort: 'created' }).active.map((t) => t.id),
-    ['a', 'c'],
+    ['c', 'a'],
   );
 });
 
