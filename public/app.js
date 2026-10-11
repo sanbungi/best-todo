@@ -42,8 +42,8 @@ const state = {
   saving: false,
   sessionSettings: null,
   loadingSessionSettings: false,
-  // Set only inside the desktop app, whose preload exposes window.bestTodoDesktop.
-  desktop: null,
+  // Version info from the desktop or Android app shell; null in a plain browser.
+  appInfo: null,
   checkingUpdates: false,
 };
 const authStorageKey = 'backendLogin';
@@ -476,6 +476,17 @@ function detail(t) {
       : '';
   return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea></form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
 }
+// The desktop preload and the Android WebView bridge expose the same two calls to the settings page.
+const appShell =
+  window.bestTodoDesktop ??
+  (window.AndroidApp && {
+    info: async () => JSON.parse(window.AndroidApp.info()),
+    checkForUpdates: () =>
+      new Promise((resolve) => {
+        window.bestTodoAndroidUpdateResult = resolve;
+        window.AndroidApp.checkForUpdates();
+      }),
+  });
 const updateMessages = {
   latest: 'upToDate',
   downloading: 'updateDownloading',
@@ -517,14 +528,14 @@ function serverSettings() {
     tr('displayDescription'),
     languagePicker('settings-language'),
   );
-  const desktop = state.desktop
+  const appPanel = state.appInfo
     ? panel(
-        tr('desktopApp'),
-        state.desktop.updates ? tr('desktopAppDescription') : tr('updatesUnavailable'),
-        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.desktop.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.desktop.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
+        tr('appPanel'),
+        state.appInfo.updates ? tr('appDescription') : tr('updatesUnavailable'),
+        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
       )
     : '';
-  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${desktop}${connection}${sessions}${data}</div></main>`;
+  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${connection}${sessions}${data}</div></main>`;
 }
 let renderedDay = today();
 setInterval(() => {
@@ -954,7 +965,7 @@ function bind() {
           state.checkingUpdates = true;
           render();
           try {
-            const { status, version } = await window.bestTodoDesktop.checkForUpdates();
+            const { status, version } = await appShell.checkForUpdates();
             toast(tr(updateMessages[status] ?? 'updateFailed', { version }));
           } finally {
             state.checkingUpdates = false;
@@ -1235,10 +1246,10 @@ document.addEventListener('pointerdown', (e) => {
   }
 });
 $('#app').innerHTML = `<div class="loading">${tr('loading')}</div>`;
-window.bestTodoDesktop
+appShell
   ?.info()
   .then((info) => {
-    state.desktop = info;
+    state.appInfo = info;
     if (state.view === 'server') render();
   })
   .catch(() => {});

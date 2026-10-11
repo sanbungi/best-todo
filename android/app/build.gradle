@@ -6,7 +6,8 @@ plugins {
 
 // バージョンは package.json を正とする（CIではタグから package.json を更新する）
 def appVersion = new JsonSlurper().parse(file('../../package.json')).version
-def (major, minor, patch) = appVersion.tokenize('.-')*.toInteger()
+// プレリリース（0.2.0-beta.1）は正式版と同じ versionCode にし、正式版を上書きインストールできるようにする
+def (major, minor, patch) = appVersion.tokenize('-')[0].tokenize('.')*.toInteger()
 // 署名用keystoreは環境変数で渡す。未指定ならdebug鍵で署名する（個人利用向け）
 def keystorePath = System.getenv('ANDROID_KEYSTORE_FILE')
 

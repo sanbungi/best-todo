@@ -2,7 +2,12 @@ package com.besttodo.android;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -21,13 +26,22 @@ import android.widget.FrameLayout;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
     // public/style.css の :root background と揃える
     private static final int APP_BACKGROUND = Color.parseColor("#1c1c1c");
 
+    private static final long UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000;
+    private static final String PREFS = "updates";
+
     private WebView webView;
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -49,6 +63,7 @@ public class MainActivity extends Activity {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         }
 
+        webView.addJavascriptInterface(new AppBridge(), "AndroidApp");
         webView.setWebViewClient(new LocalAssetWebViewClient());
         webView.setBackgroundColor(APP_BACKGROUND);
 
@@ -68,6 +83,116 @@ public class MainActivity extends Activity {
         }
         setContentView(root);
         webView.loadUrl(AssetPaths.APP_ORIGIN + "/index.html");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 自動確認は1日1回まで。同じバージョンの通知も1回だけにする
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (System.currentTimeMillis() - prefs.getLong("lastCheck", 0) < UPDATE_INTERVAL_MS) return;
+        prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply();
+        checkForUpdates(false, null);
+    }
+
+    @Override
+    protected void onDestroy() {
+        updateExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    /** 結果は latest / available / error のいずれか。callback には JSON を渡す。 */
+    private void checkForUpdates(boolean manual, Consumer<String> callback) {
+        String current = currentVersion();
+        updateExecutor.execute(() -> {
+            String latest = fetchLatestVersion();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                String status;
+                if (latest == null) status = "error";
+                else if (!isNewer(latest, current)) status = "latest";
+                else {
+                    status = "available";
+                    SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+                    if (manual || !latest.equals(prefs.getString("notifiedVersion", null))) {
+                        prefs.edit().putString("notifiedVersion", latest).apply();
+                        showUpdateDialog(latest);
+                    }
+                }
+                if (callback != null) {
+                    String version = "available".equals(status) ? latest : current;
+                    callback.accept("{\"status\":\"" + status + "\",\"version\":\""
+                            + (version == null ? "" : version) + "\"}");
+                }
+            });
+        });
+    }
+
+    private static boolean isNewer(String latest, String current) {
+        try {
+            return current != null && UpdateCheck.isNewer(latest, current);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private String fetchLatestVersion() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(UpdateCheck.RELEASES_URL + "/latest").openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(10000);
+            connection.setRequestMethod("HEAD");
+            int code = connection.getResponseCode();
+            if (code < 300 || code >= 400) return null;
+            return UpdateCheck.versionFromLocation(connection.getHeaderField("Location"));
+        } catch (IOException e) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void showUpdateDialog(String version) {
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_available, version))
+                .setMessage(R.string.update_available_detail)
+                .setPositiveButton(R.string.open_download_page, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse(UpdateCheck.RELEASES_URL + "/tag/v" + version)));
+                    } catch (ActivityNotFoundException ignored) {
+                        // ブラウザが無い端末では何もしない
+                    }
+                })
+                .setNegativeButton(R.string.later, null)
+                .show();
+    }
+
+    private String currentVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    /** 設定画面の「アップデートを確認」用。公開するのはバージョンと確認処理だけ。 */
+    private class AppBridge {
+        @JavascriptInterface
+        public String info() {
+            String version = currentVersion();
+            return "{\"version\":\"" + (version == null ? "" : version) + "\",\"updates\":true}";
+        }
+
+        @JavascriptInterface
+        public void checkForUpdates() {
+            runOnUiThread(() -> MainActivity.this.checkForUpdates(true, json -> {
+                if (webView != null)
+                    webView.evaluateJavascript("window.bestTodoAndroidUpdateResult?.(" + json + ")", null);
+            }));
+        }
     }
 
     private boolean isDebuggable() {
