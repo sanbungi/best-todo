@@ -10,6 +10,9 @@ export function entryKind(value = 'task') {
   return value;
 }
 
+// Documents are tasks with a Markdown body, so both can be completed.
+export const completable = (kind) => kind === 'task' || kind === 'doc';
+
 // Markdown documents hold far more text than a task note or memo.
 export const noteLimit = (kind) => (kind === 'doc' ? 200000 : 10000);
 

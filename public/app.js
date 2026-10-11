@@ -453,6 +453,8 @@ function meta(t) {
   ].filter(Boolean);
   return parts.length ? `<small class="meta">${parts.join('')}</small>` : '';
 }
+const checkButton = (t, attr) =>
+  `<button class="check ${t.completed ? 'checked' : ''}" ${attr} aria-label="${t.completed ? tr('markIncomplete') : tr('markComplete')}">${t.completed ? '✓' : ''}</button>`;
 function row(t) {
   const kind = t.kind || 'task';
   const content =
@@ -461,9 +463,9 @@ function row(t) {
       : kind === 'memo'
         ? `<span class="memo-body">${esc(t.note)}</span>`
         : kind === 'doc'
-          ? `<span>${esc(t.title)}</span>${excerpt(t.note) ? `<span class="inline-note">${esc(excerpt(t.note))}</span>` : ''}`
+          ? `<span><span class="doc-mark" aria-hidden="true">¶</span>${esc(t.title)}</span>${excerpt(t.note) ? `<span class="inline-note">${esc(excerpt(t.note))}</span>` : ''}`
           : `<span>${esc(t.title)}</span>${t.note ? `<span class="inline-note">${esc(t.note)}</span>` : ''}`;
-  return `<article data-item-id="${t.id}" data-completed="${t.completed}" class="task entry-${kind} ${t.completed ? 'done' : ''} ${state.selected === t.id ? 'selected' : ''}">${kind === 'task' ? `<button class="check ${t.completed ? 'checked' : ''}" data-check="${t.id}" aria-label="${t.completed ? tr('markIncomplete') : tr('markComplete')}">${t.completed ? '✓' : ''}</button>` : `<span class="entry-symbol" aria-label="${kindName(kind)}">${modes[kind].icon}</span>`}<button class="task-content" data-open="${t.id}" ${kind === 'table' ? `aria-label="${tr('editTableRow')}"` : kind === 'doc' ? `aria-label="${esc(tr('openDoc', { name: t.title }))}"` : ''}>${content}${meta(t)}</button></article>`;
+  return `<article data-item-id="${t.id}" data-completed="${t.completed}" class="task entry-${kind} ${t.completed ? 'done' : ''} ${state.selected === t.id ? 'selected' : ''}">${kind === 'task' || kind === 'doc' ? checkButton(t, `data-check="${t.id}"`) : `<span class="entry-symbol" aria-label="${kindName(kind)}">${modes[kind].icon}</span>`}<button class="task-content" data-open="${t.id}" ${kind === 'table' ? `aria-label="${tr('editTableRow')}"` : kind === 'doc' ? `aria-label="${esc(tr('openDoc', { name: t.title }))}"` : ''}>${content}${meta(t)}</button></article>`;
 }
 
 function cellInputs(cells, target, labeled = false) {
@@ -506,6 +508,38 @@ function composer() {
 function tableEditor(cells) {
   return `<form id="cells-form" class="stack-form"><div id="edit-cells" class="edit-cells">${cellInputs(cells, 'edit', true)}</div></form>`;
 }
+const stepsEditor = (t) =>
+  `<div class="steps"><p class="field-label">${tr('steps')}</p>${t.steps.map((s) => `<div class="step"><input type="checkbox" aria-label="${esc(s.title)}" data-step="${esc(s.id)}" ${s.completed ? 'checked' : ''}><span class="${s.completed ? 'strike' : ''}">${esc(s.title)}</span><button type="button" class="icon-button" data-remove-step="${esc(s.id)}" aria-label="${tr('removeStep')}">×</button></div>`).join('')}<form id="step-form" class="inline-add"><input class="control" name="step" placeholder="${tr('addStep')}" maxlength="500" required aria-label="${tr('newStep')}" autocomplete="off" enterkeyhint="done"><button class="save" type="submit">${tr('add')}</button></form></div>`;
+function bindSteps(t) {
+  $('#step-form').onsubmit = (e) => {
+    e.preventDefault();
+    const title = new FormData(e.target).get('step').trim();
+    if (title)
+      run(() =>
+        patch(t.id, {
+          steps: [...t.steps, { id: crypto.randomUUID(), title, completed: false }],
+        }),
+      );
+  };
+  document.querySelectorAll('[data-step]').forEach(
+    (b) =>
+      (b.onchange = () =>
+        run(() =>
+          patch(t.id, {
+            steps: t.steps.map((s) =>
+              s.id === b.dataset.step ? { ...s, completed: b.checked } : s,
+            ),
+          }),
+        )),
+  );
+  document
+    .querySelectorAll('[data-remove-step]')
+    .forEach(
+      (b) =>
+        (b.onclick = () =>
+          run(() => patch(t.id, { steps: t.steps.filter((s) => s.id !== b.dataset.removeStep) }))),
+    );
+}
 function detail(t) {
   const kind = t.kind || 'task';
   const draft = draftFor(t);
@@ -513,11 +547,13 @@ function detail(t) {
     kind === 'task'
       ? `<form id="title-form" class="stack-form"><label for="title">${tr('taskName')}</label><input id="title" class="control" name="title" maxlength="500" required autocomplete="off" enterkeyhint="done" value="${esc(draft.title)}"></form>`
       : '';
-  const steps =
-    kind === 'task'
-      ? `<div class="steps"><p class="field-label">${tr('steps')}</p>${t.steps.map((s) => `<div class="step"><input type="checkbox" aria-label="${esc(s.title)}" data-step="${esc(s.id)}" ${s.completed ? 'checked' : ''}><span class="${s.completed ? 'strike' : ''}">${esc(s.title)}</span><button type="button" class="icon-button" data-remove-step="${esc(s.id)}" aria-label="${tr('removeStep')}">×</button></div>`).join('')}<form id="step-form" class="inline-add"><input class="control" name="step" placeholder="${tr('addStep')}" maxlength="500" required aria-label="${tr('newStep')}" autocomplete="off" enterkeyhint="done"><button class="save" type="submit">${tr('add')}</button></form></div>`
+  const steps = kind === 'task' ? stepsEditor(t) : '';
+  // A task's note can grow into a document; the note becomes its Markdown body.
+  const docify =
+    kind === 'task' && serverSupports('doc')
+      ? `<button type="button" class="btn docify" data-docify><span aria-hidden="true">¶</span>${tr('docify')}</button>`
       : '';
-  return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea></form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
+  return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea>${docify}</form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
 }
 // Documents open as their own page (#doc/<id>) so the browser and Android back buttons return
 // to the list. The body is a live-preview editor (see markdown.js) that never re-renders the page.
@@ -626,7 +662,7 @@ function docPage(t) {
   const body = state.docRaw
     ? `<textarea id="doc-raw" class="doc-raw" aria-label="${tr('docSource')}" spellcheck="false"></textarea>`
     : `<div id="doc-editor" class="doc-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${tr('docBody')}" data-placeholder="${tr('docPlaceholder')}" spellcheck="false"></div>`;
-  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span><button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page"><textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea><div class="doc-props"><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div>${body}</article></div></main>`;
+  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span><button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
 }
 const autosize = (el) => {
   el.style.height = 'auto';
@@ -986,6 +1022,17 @@ function bindDoc() {
       await saveDoc();
       await patch(d.id, { listId: e.target.value });
     });
+  $('#doc-due').onchange = (e) =>
+    run(async () => {
+      await saveDoc();
+      await patch(d.id, { dueDate: e.target.value });
+    });
+  $('[data-doc-check]').onclick = () =>
+    run(async () => {
+      await saveDoc();
+      await patch(d.id, { completed: !t.completed });
+    });
+  bindSteps(t);
   const title = $('#doc-title');
   title.value = d.title;
   autosize(title);
@@ -1755,35 +1802,16 @@ function bind() {
   $('#note-form').onsubmit = (e) => e.preventDefault();
   $('#due').onchange = (e) => run(() => patch(t.id, { dueDate: e.target.value }));
   $('#move').onchange = (e) => run(() => patch(t.id, { listId: e.target.value }));
-  if ($('#step-form'))
-    $('#step-form').onsubmit = (e) => {
-      e.preventDefault();
-      const title = new FormData(e.target).get('step').trim();
-      if (title)
-        run(() =>
-          patch(t.id, {
-            steps: [...t.steps, { id: crypto.randomUUID(), title, completed: false }],
-          }),
-        );
-    };
-  document.querySelectorAll('[data-step]').forEach(
-    (b) =>
-      (b.onchange = () =>
-        run(() =>
-          patch(t.id, {
-            steps: t.steps.map((s) =>
-              s.id === b.dataset.step ? { ...s, completed: b.checked } : s,
-            ),
-          }),
-        )),
-  );
-  document
-    .querySelectorAll('[data-remove-step]')
-    .forEach(
-      (b) =>
-        (b.onclick = () =>
-          run(() => patch(t.id, { steps: t.steps.filter((s) => s.id !== b.dataset.removeStep) }))),
-    );
+  if ($('#step-form')) bindSteps(t);
+  if ($('[data-docify]'))
+    $('[data-docify]').onclick = () =>
+      run(async () => {
+        // Save pending title and note edits first so the document starts from them.
+        await Promise.all(draftFields(t).map(saveDraft));
+        await patch(t.id, { kind: 'doc' });
+        closeDetail(false);
+        openDoc(t.id);
+      });
   if ($('#cells-form')) {
     const addColumn = () => {
       if (draft.cells.length >= 20) return;

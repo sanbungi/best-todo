@@ -140,7 +140,29 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     const body = '  - 字下げ\n\n# 見出し\n' + 'あ'.repeat(20000) + '\n';
     assert.equal((await req('/tasks/' + doc.id, 'PATCH', { note: body })).note, body);
     await req('/tasks/' + doc.id, 'PATCH', { note: 'あ'.repeat(200001) }, 400);
-    await req('/tasks/' + doc.id, 'PATCH', { completed: true }, 400);
+    // Documents are tasks with a body: they complete like tasks.
+    assert.equal((await req('/tasks/' + doc.id, 'PATCH', { completed: true })).completed, true);
+    await req('/tasks/' + doc.id, 'PATCH', { kind: 'task' }, 400);
+    await req('/tasks/' + memo.id, 'PATCH', { kind: 'doc' }, 400);
+    // A task turns into a document in place, keeping its note as the body and its steps.
+    const plan = await req('/tasks', 'POST', { listId: l.id, title: '旅行の計画' }, 201);
+    await req('/tasks/' + plan.id, 'PATCH', {
+      note: '1日目は京都',
+      steps: [{ id: 's1', title: '宿を取る', completed: false }],
+    });
+    await req('/tasks/' + plan.id, 'PATCH', { note: 'あ'.repeat(10001) }, 400);
+    const planDoc = await req('/tasks/' + plan.id, 'PATCH', {
+      kind: 'doc',
+      note: '1日目は京都\n' + 'あ'.repeat(10001),
+    });
+    assert.equal(planDoc.kind, 'doc');
+    assert.equal(planDoc.title, '旅行の計画');
+    assert.equal(planDoc.steps.length, 1);
+    assert.equal(
+      (await req('/tasks')).some((x) => x.id === plan.id),
+      false,
+    );
+    await req('/tasks/' + plan.id, 'DELETE');
     // Clients from before documents only see them when they opt in with ?include=doc.
     assert.equal(
       (await req('/tasks')).some((x) => x.id === doc.id),

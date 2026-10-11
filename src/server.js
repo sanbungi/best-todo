@@ -15,7 +15,7 @@ import { seed } from './seed.js';
 import { demoMode, demoLimits, startDemo } from './demo.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { entryKind, entryCells, noteLimit } from './entry-validation.js';
+import { entryKind, entryCells, noteLimit, completable } from './entry-validation.js';
 import { apiError, describe, requestLanguage, serverError } from './messages.js';
 import { buildInfo } from './build-info.js';
 
@@ -227,7 +227,7 @@ export const server = http.createServer(async (req, res) => {
             if (
               typeof item.completed !== 'boolean' ||
               typeof item.important !== 'boolean' ||
-              (kind !== 'task' && item.completed)
+              (!completable(kind) && item.completed)
             )
               fail(400, 'invalidFlags');
             if (!Array.isArray(item.steps) || item.steps.length > 100) fail(400, 'invalidSteps');
@@ -440,8 +440,14 @@ export const server = http.createServer(async (req, res) => {
         if (method === 'PATCH') {
           const b = await body(req, entryBodyBytes);
           const next = { ...old };
+          // A task becomes a document in place, keeping its note as the Markdown body.
+          if ('kind' in b && b.kind !== old.kind) {
+            if (old.kind !== 'task' || b.kind !== 'doc') fail(400, 'kindChange');
+            next.kind = 'doc';
+          }
           for (const key of Object.keys(b)) {
-            if (key === 'note') next.note = cleanNote(b.note, old.kind);
+            if (key === 'kind') continue;
+            else if (key === 'note') next.note = cleanNote(b.note, next.kind);
             else if (['title', 'listId'].includes(key)) next[key] = cleanText(b[key], key);
             else if (['completed', 'important'].includes(key)) {
               if (typeof b[key] !== 'boolean') fail(400, 'booleanRequired');
@@ -467,10 +473,11 @@ export const server = http.createServer(async (req, res) => {
           }
           if (next.kind === 'table')
             next.title = next.cells.filter(Boolean).join(' | ').slice(0, 500);
-          if (next.kind !== 'task' && next.completed) fail(400, 'onlyTasksComplete');
+          if (!completable(next.kind) && next.completed) fail(400, 'onlyTasksComplete');
           db.prepare(
-            'UPDATE tasks SET listId=?,title=?,completed=?,important=?,myDay=?,dueDate=?,note=?,steps=?,cells=? WHERE id=?',
+            'UPDATE tasks SET kind=?,listId=?,title=?,completed=?,important=?,myDay=?,dueDate=?,note=?,steps=?,cells=? WHERE id=?',
           ).run(
+            next.kind,
             next.listId,
             next.title,
             +next.completed,

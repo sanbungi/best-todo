@@ -318,6 +318,29 @@ test(
       await page.getByRole('textbox', { name: 'タスクを検索' }).fill('来週');
       await doc.waitFor();
       await page.getByRole('textbox', { name: 'タスクを検索' }).fill('');
+      // A task's note grows into a document, which then completes like a task.
+      await modes.getByRole('button', { name: 'タスク' }).click();
+      await page.getByRole('textbox', { name: '新しいタスク' }).fill('旅行の計画');
+      await page.getByRole('textbox', { name: '新しいタスク' }).press('Enter');
+      await page
+        .locator('article.task')
+        .filter({ hasText: '旅行の計画' })
+        .locator('[data-open]')
+        .click();
+      await page.locator('#note').fill('1日目は京都');
+      await page.getByRole('button', { name: 'ドキュメント化する' }).click();
+      await page.waitForURL(/#doc\//);
+      assert.deepEqual(await lines(), ['1日目は京都']);
+      assert.equal(
+        await page.getByRole('textbox', { name: 'ドキュメント名' }).inputValue(),
+        '旅行の計画',
+      );
+      await page.locator('[data-doc-check]').click();
+      await page.locator('.doc-page.done').waitFor();
+      await page.getByRole('button', { name: 'マイタスクに戻る' }).click();
+      const planned = page.locator('article.entry-doc.done').filter({ hasText: '旅行の計画' });
+      if (!(await planned.count())) await page.locator('.completed-toggle').click();
+      await planned.waitFor();
       // Narrow screens keep mode buttons and column inputs reachable.
       await page.setViewportSize({ width: 390, height: 844 });
       await modes.getByRole('button', { name: '表' }).click();

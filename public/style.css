@@ -2341,6 +2341,57 @@ main.doc-main {
   resize: none;
   overflow: hidden;
 }
+.doc-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.doc-heading .doc-title {
+  flex: 1;
+  min-width: 0;
+}
+.doc-heading .check {
+  width: 26px;
+  height: 26px;
+  margin-top: 13px;
+  font-size: 15px;
+}
+.doc-page.done .doc-title {
+  color: #8d8d8d;
+  text-decoration: line-through;
+}
+.doc-steps {
+  margin: -16px 0 28px;
+  color: #8f8f8f;
+  font-size: 13px;
+}
+.doc-steps summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.doc-steps .steps {
+  max-width: 480px;
+  margin-top: 6px;
+}
+.doc-steps .field-label {
+  display: none;
+}
+.doc-mark {
+  margin-right: 6px;
+  color: var(--doc-accent);
+}
+.docify {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.docify span {
+  color: var(--doc-accent);
+  font-size: 15px;
+}
 .doc-title::placeholder {
   color: #5c5c5c;
 }
@@ -2531,6 +2582,9 @@ main.doc-main {
   }
   .doc-title {
     font-size: 30px;
+  }
+  .doc-heading .check {
+    margin-top: 6px;
   }
   .doc-props {
     margin: 12px 0 22px;
