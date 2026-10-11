@@ -158,7 +158,7 @@ try {
   if ((await page.locator('[data-completed="true"]').count()) === 0)
     await click(page.locator('.completed-toggle'));
   await pause(1500);
-  await chapter('05  メモも同じリストへ｜Ctrl + Enter で保存');
+  await chapter('05  メモも同じリストへ｜Enter で保存、Shift + Enter で改行');
   const modes = page.getByRole('group', { name: '入力モード' });
   await click(modes.getByRole('button', { name: 'メモ', exact: true }));
   await input(
@@ -166,7 +166,7 @@ try {
     '公開日の確認事項\n告知は午前10時。チームへの共有を忘れずに。',
     'memo',
   );
-  await page.keyboard.press('Control+Enter');
+  await page.keyboard.press('Enter');
   await pause(2400);
   await chapter('06  表で情報を整理｜列を増やして Enter で登録');
   await click(modes.getByRole('button', { name: '表', exact: true }));
@@ -181,18 +181,46 @@ try {
   await enter();
   mark('table:end');
   await pause(2000);
-  await chapter('07  検索で、必要なタスク・メモ・表を探す');
+  await chapter('07  Markdownドキュメントを、ライブプレビューで書く');
+  await click(modes.getByRole('button', { name: 'ドキュメント', exact: true }));
+  await input(page.getByRole('textbox', { name: '新しいドキュメント' }), '公開当日の手順');
+  await enter();
+  await click(button('公開当日の手順を開く'));
+  // An empty document opens with the caret in its body; Enter continues lists.
+  mark('doc');
+  for (const line of [
+    '## 当日の流れ',
+    '- [ ] 10時に告知を公開',
+    '動作チェック',
+    '',
+    '**問題があれば**すぐに切り戻す',
+  ]) {
+    for (const char of line) {
+      await page.keyboard.insertText(char);
+      await pause(45);
+    }
+    await page.keyboard.press('Enter');
+    await pause(300);
+  }
+  await page.keyboard.press('Backspace');
+  mark('doc:end');
+  await pause(500);
+  await click(page.locator('.doc-editor .md-check').first());
+  await pause(1500);
+  await click(page.locator('[data-doc-back]'));
+  await pause(1500);
+  await chapter('08  検索で、必要なタスク・メモ・表・ドキュメントを探す');
   await input(page.getByRole('textbox', { name: 'タスクを検索' }), '公開', 'search');
   await pause(3000);
   await click(button('検索をクリア'));
   await pause(1000);
-  await chapter('08  並び順を切り替えて、期限を確認');
+  await chapter('09  並び順を切り替えて、期限を確認');
   await click(page.getByLabel('並び替え'));
   await page.keyboard.press('Escape');
   await page.getByLabel('並び替え').selectOption('due');
   await pause(750);
   await pause(2500);
-  await chapter('09  再読み込みしても、入力内容を保持');
+  await chapter('10  再読み込みしても、入力内容を保持');
   await page.reload();
   await page.getByRole('heading', { name: 'マイタスク', exact: true }).waitFor();
   await click(page.locator('nav button.nav').filter({ hasText: '新サービス公開' }));
@@ -203,6 +231,7 @@ try {
   assert.equal(await page.locator('article.entry-task').count(), 3);
   assert.equal(await page.locator('article.entry-memo').count(), 1);
   assert.equal(await page.locator('article.entry-table').count(), 1);
+  assert.equal(await page.locator('article.entry-doc').count(), 1);
   await click(
     page.locator('article.entry-task .task-content').filter({ hasText: '公開ページを仕上げる' }),
   );
@@ -214,7 +243,19 @@ try {
   assert.equal(await page.getByRole('checkbox', { name: '原稿を確認する' }).isChecked(), true);
   await pause(2000);
   await click(button('詳細を閉じる'));
-  await chapter('Best ToDo｜タスク・メモ・表を、ひとつのリストに');
+  await click(button('公開当日の手順を開く'));
+  assert.deepEqual(
+    await page.locator('.doc-editor .ln').evaluateAll((lines) => lines.map((l) => l.textContent)),
+    [
+      '## 当日の流れ',
+      '- [x] 10時に告知を公開',
+      '- [ ] 動作チェック',
+      '**問題があれば**すぐに切り戻す',
+    ],
+  );
+  await pause(1500);
+  await click(page.locator('[data-doc-back]'));
+  await chapter('Best ToDo｜タスク・メモ・表・ドキュメントを、ひとつのリストに');
   await pause(4000);
   await page.screenshot({ path: out + '/final.png' });
   assert.deepEqual(errors, []);
@@ -227,7 +268,14 @@ try {
         videoOffset: (start - videoStart) / 1000,
         chapters,
         marks,
-        verified: { tasks: 3, memos: 1, tables: 1, persistence: true, pageErrors: errors },
+        verified: {
+          tasks: 3,
+          memos: 1,
+          tables: 1,
+          docs: 1,
+          persistence: true,
+          pageErrors: errors,
+        },
       },
       null,
       2,

@@ -2,7 +2,7 @@
 
 # ✓ Best ToDo
 
-**タスク・メモ・表を、ひとつのリストに。**<br>
+**タスク・メモ・表・ドキュメントを、ひとつのリストに。**<br>
 セルフホストできる、日本語の単一ユーザー向けTo Doアプリ。
 
 [![CI](https://github.com/sanbungi/best-todo/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbungi/best-todo/actions/workflows/ci.yml)
@@ -10,9 +10,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platform-Web%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-5865f2)
 
-<img src="docs/assets/demo.gif" alt="Best ToDo のデモ：リスト作成、タスク登録、メモ・表の追加、検索、並べ替え" width="860">
+<img src="docs/assets/demo.gif" alt="Best ToDo のデモ：タスク登録、メモ・表の追加、Markdownドキュメントの執筆、検索" width="860">
 
-<sub>18秒ダイジェスト · ▶ <a href="docs/assets/demo.mp4">字幕付きのフルデモ（約77秒）を見る</a></sub>
+<sub>21秒ダイジェスト · ▶ <a href="docs/assets/demo.mp4">字幕付きのフルデモ（約95秒）を見る</a></sub>
 
 </div>
 

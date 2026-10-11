@@ -50,7 +50,7 @@ fi
 if [[ "$mode" == --render-only ]]; then
   [[ -s "$script_dir/recording.webm" && -s "$script_dir/chapters.json" ]] || fail '録画がありません。まず引数なしで実行してください。'
 else
-  echo '[1/3] Web版を起動・操作して録画します（約80秒）。'
+  echo '[1/3] Web版を起動・操作して録画します（約100秒）。'
   node "$script_dir/record.mjs"
 fi
 echo '[2/3] 通常版とショート版を生成します。'
@@ -76,4 +76,4 @@ for name in ['best-todo-demo.mp4', 'best-todo-demo-short.mp4']:
     subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-f', 'null', '-'], check=True)
     print(f'{path} ({duration:.1f}秒)')
 PY
-echo '完了: 通常版とショート版（約18秒）を生成しました。'
+echo '完了: 通常版とショート版（約21秒）を生成しました。'
