@@ -34,7 +34,8 @@ textarea:focus-visible {
 #app {
   display: flex;
   height: 100dvh;
-  overflow: hidden;
+  /* clip, not hidden: a hidden overflow can still be scrolled by scrollIntoView and focus. */
+  overflow: clip;
 }
 .sidebar {
   width: 288px;
@@ -385,6 +386,7 @@ footer {
   font-size: 28px;
   color: var(--accent);
 }
+#new-doc,
 #new-task {
   background: none;
   border: 0;
@@ -394,6 +396,7 @@ footer {
   height: 60px;
   font-size: 14px;
 }
+#new-doc::placeholder,
 #new-task::placeholder {
   color: var(--accent);
 }
@@ -775,6 +778,7 @@ dialog button {
   border-color: color-mix(in srgb, var(--entry-color) 45%, #333);
 }
 .composer #add-form > span,
+.composer #new-doc::placeholder,
 .composer #new-task::placeholder {
   color: var(--entry-color);
 }
@@ -1223,6 +1227,7 @@ main {
 .search input,
 .task-content,
 .composer textarea,
+#new-doc,
 #new-task {
   color: var(--text);
 }
@@ -1544,6 +1549,7 @@ dialog {
 .control::placeholder,
 .search input::placeholder,
 .composer textarea::placeholder,
+.composer #new-doc::placeholder,
 .composer #new-task::placeholder,
 .cell-input input::placeholder {
   color: #9d9d9d;
@@ -1693,6 +1699,7 @@ textarea.control {
   border-radius: 10px;
   background: #2c2c2c;
 }
+.composer #new-doc,
 .composer #new-task,
 .composer textarea {
   height: 44px;
@@ -2203,4 +2210,324 @@ input[type='date'].control {
   width: auto;
   margin: 0;
   padding: 6px 10px;
+}
+
+/* Markdown documents */
+:root {
+  --doc-accent: var(--accent);
+}
+.mode-doc,
+.entry-doc {
+  --entry-color: var(--doc-accent);
+}
+.composer .mode-switch.modes-4 {
+  grid-template-columns:
+    minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1fr) 1px
+    minmax(0, 1fr);
+}
+.task.entry-doc {
+  background: #272a33;
+  border-left: 3px solid var(--doc-accent);
+}
+.task.entry-doc:hover {
+  background: #2e323d;
+}
+.entry-doc .inline-note {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+main.doc-main {
+  padding: 0;
+  overflow: hidden;
+}
+.doc-bar {
+  margin: 0;
+  padding: 12px 24px;
+}
+.doc-bar .heading {
+  min-width: 0;
+}
+.doc-bar .toolbar {
+  flex-shrink: 0;
+  gap: 10px;
+}
+.doc-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px 0 8px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.doc-back:hover {
+  background: #2c2c2c;
+  color: var(--text);
+}
+.doc-back > span:first-child {
+  font-size: 24px;
+  line-height: 1;
+}
+.doc-back-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-status {
+  font-size: 12px;
+  color: #8d8d8d;
+  white-space: nowrap;
+}
+.doc-status[data-state='unsaved'],
+.doc-status[data-state='saving'] {
+  color: var(--doc-accent);
+}
+.toolbar > .doc-mode {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.doc-mode[aria-pressed='true'] {
+  border-color: var(--doc-accent);
+  background: color-mix(in srgb, var(--doc-accent) 14%, #2a2a2a);
+}
+.doc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.doc-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 48px 64px 40vh;
+}
+.doc-title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.25;
+  resize: none;
+  overflow: hidden;
+}
+.doc-title::placeholder {
+  color: #5c5c5c;
+}
+.doc-title:focus-visible {
+  outline: none;
+}
+.doc-props {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin: 16px 0 32px;
+  color: #8f8f8f;
+  font-size: 13px;
+}
+.doc-props label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.doc-props .control {
+  width: auto;
+  max-width: 260px;
+  min-height: 32px;
+  padding: 2px 8px;
+  border-color: #3a3a3a;
+  background: transparent;
+  font-size: 13px;
+}
+/* Live-preview editor: one .ln per Markdown line; .active lines show their syntax. */
+.doc-editor {
+  position: relative;
+  min-height: 50vh;
+  outline: none;
+  color: #e6e6e6;
+  font-size: 17px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--doc-accent);
+}
+.doc-editor.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: #666;
+  pointer-events: none;
+}
+.doc-editor .ln {
+  min-height: 1.8em;
+}
+.doc-editor .md-mark {
+  color: #7d7d7d;
+}
+.doc-editor .ln:not(.active) .md-mark {
+  display: none;
+}
+.doc-editor .md-h1,
+.doc-editor .md-h2,
+.doc-editor .md-h3 {
+  font-weight: 700;
+  line-height: 1.4;
+}
+.doc-editor .md-h1 {
+  margin-top: 0.6em;
+  font-size: 1.9em;
+}
+.doc-editor .md-h2 {
+  margin-top: 0.5em;
+  font-size: 1.5em;
+}
+.doc-editor .md-h3 {
+  margin-top: 0.4em;
+  font-size: 1.2em;
+}
+.doc-editor .ln:first-child {
+  margin-top: 0;
+}
+.doc-editor .ln:not(.active) .md-bullet-mark {
+  display: inline;
+  font-size: 0;
+}
+.doc-editor .ln:not(.active) .md-bullet-mark::before {
+  content: '•';
+  display: inline-block;
+  width: 1.3em;
+  padding-left: 0.3em;
+  font-size: 17px;
+  color: var(--doc-accent);
+}
+.doc-editor .md-indent {
+  letter-spacing: 0.75em;
+}
+.doc-editor .md-num {
+  color: var(--doc-accent);
+}
+.doc-editor .md-check {
+  width: 16px;
+  height: 16px;
+  margin: 0 0.55em 0 0.1em;
+  vertical-align: -2px;
+  accent-color: var(--doc-accent);
+  cursor: pointer;
+}
+.doc-editor .ln.active .md-check {
+  display: none;
+}
+.doc-editor .md-todo.done:not(.active) {
+  color: #8a8a8a;
+  text-decoration: line-through;
+}
+.doc-editor .md-quote {
+  padding-left: 14px;
+  border-left: 3px solid #5a6075;
+  color: #cfcfcf;
+}
+.doc-editor .md-hr:not(.active) {
+  position: relative;
+}
+.doc-editor .md-hr:not(.active)::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid #444;
+}
+.doc-editor .md-fence,
+.doc-editor .md-codeline,
+.doc-editor .md-tableline {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 14.5px;
+}
+.doc-editor .md-fence,
+.doc-editor .md-codeline {
+  padding: 0 14px;
+  background: #262626;
+}
+.doc-editor .md-fence {
+  color: #757575;
+}
+.doc-editor .md-pipe {
+  color: #5d5d5d;
+}
+.doc-editor .ln:not(.active) .md-pipe {
+  display: inline;
+}
+.doc-editor code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #2e2e2e;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 0.88em;
+}
+.doc-editor .md-link {
+  color: var(--doc-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.doc-editor .ln:not(.active) .md-link {
+  cursor: pointer;
+}
+.doc-raw {
+  display: block;
+  width: 100%;
+  min-height: 50vh;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 15px;
+  line-height: 1.8;
+  resize: none;
+  overflow: hidden;
+}
+.doc-raw:focus-visible {
+  outline: none;
+}
+@media (max-width: 800px) {
+  .doc-bar {
+    padding: 8px 10px;
+  }
+  .doc-bar .toolbar {
+    gap: 6px;
+  }
+  .doc-page {
+    padding: 24px 20px 50vh;
+  }
+  .doc-title {
+    font-size: 30px;
+  }
+  .doc-props {
+    margin: 12px 0 22px;
+  }
+  .doc-props .control {
+    max-width: 200px;
+  }
+  .doc-editor {
+    font-size: 16px;
+  }
+  .composer .mode-switch.modes-4 button {
+    gap: 4px;
+    padding: 0 4px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .composer .mode-switch.modes-4 button span {
+    display: none;
+  }
 }

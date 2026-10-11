@@ -9,6 +9,7 @@ import {
   formatDue,
 } from './task-utils.js';
 import { t as tr, languages, language, setLanguage, initLanguage, dateLocale } from './i18n.js';
+import { renderLines, linePrefix, lineMarker, excerpt } from './markdown.js';
 const $ = (s) => document.querySelector(s);
 initLanguage();
 const sorts = { manual: 'sortManual', created: 'sortCreated', due: 'sortDue', title: 'sortTitle' };
@@ -36,7 +37,11 @@ const state = {
   menu: false,
   mobile: false,
   mode: 'task',
-  drafts: { task: '', memo: '', cells: ['', ''] },
+  drafts: { task: '', memo: '', cells: ['', ''], doc: '' },
+  // The open document page (#doc/<id>) and its unsaved edits.
+  doc: null,
+  docDraft: null,
+  docRaw: false,
   // Unsaved detail-panel edits, kept across re-renders until they are saved.
   draft: null,
   saving: false,
@@ -81,6 +86,22 @@ async function fetchDemo(origin) {
     return null;
   }
 }
+// Servers older than documents report no features; the doc tab stays hidden for them.
+let serverFeatures = null;
+async function fetchFeatures(origin) {
+  try {
+    const r = await fetch(new URL('/api/health', origin), {
+      credentials: 'omit',
+      redirect: 'error',
+    });
+    return r.ok ? ((await r.json()).features ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+const modeAvailable = (mode) => mode !== 'doc' || !!serverFeatures?.includes('doc');
+// The server hides documents from clients that do not ask for them, since older ones crash on them.
+const tasksPath = '/tasks?include=doc';
 function scheduleDemoReset() {
   clearTimeout(demoTimer);
   if (!demo) return;
@@ -166,7 +187,10 @@ function showLogin() {
   state.draft = null;
   state.view = 'inbox';
   state.query = '';
-  state.drafts = { task: '', memo: '', cells: ['', ''] };
+  state.drafts = { task: '', memo: '', cells: ['', ''], doc: '' };
+  state.doc = null;
+  state.docDraft = null;
+  serverFeatures = null;
   state.sessionSettings = null;
   demo = null;
   demoChecked = false;
@@ -230,6 +254,8 @@ function showLogin() {
       token = result.token;
       saveLogin(result.expiresAt);
       form.reset();
+      // A shared #doc/<id> link opens that document once signed in.
+      state.doc = docHash();
       await refresh();
     });
   };
@@ -283,7 +309,9 @@ async function refresh() {
     demo = await fetchDemo(backend);
     scheduleDemoReset();
   }
-  [state.lists, state.tasks] = await Promise.all([api('/lists'), api('/tasks')]);
+  serverFeatures ??= await fetchFeatures(backend);
+  if (!modeAvailable(state.mode)) state.mode = 'task';
+  [state.lists, state.tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
   state.tasks = withoutPendingDelete(state.tasks);
   if (state.view !== 'server' && !state.lists.some((l) => l.id === state.view))
     state.view = state.lists[0]?.id || 'server';
@@ -380,6 +408,8 @@ addEventListener('pagehide', () => {
   if (!token) return;
   if (pendingDelete) send('/tasks/' + pendingDelete.task.id, 'DELETE');
   pendingDelete = null;
+  const docChangeSet = docChanges();
+  if (docChangeSet) send('/tasks/' + state.docDraft.id, 'PATCH', docChangeSet);
   const t = state.tasks.find((x) => x.id === state.draft?.id);
   if (!t) return;
   const changes = Object.fromEntries(
@@ -398,6 +428,7 @@ const modes = {
   task: { name: 'kindTask', icon: '✓' },
   memo: { name: 'kindMemo', icon: '≡' },
   table: { name: 'kindTable', icon: '▤' },
+  doc: { name: 'kindDoc', icon: '¶' },
 };
 const kindName = (kind) => tr(modes[kind || 'task'].name);
 function meta(t) {
@@ -420,8 +451,10 @@ function row(t) {
       ? `<span class="table-cells">${t.cells.map((cell, i) => `<span class="table-cell"><span>${esc(cell) || '—'}</span></span>`).join('')}</span>`
       : kind === 'memo'
         ? `<span class="memo-body">${esc(t.note)}</span>`
-        : `<span>${esc(t.title)}</span>${t.note ? `<span class="inline-note">${esc(t.note)}</span>` : ''}`;
-  return `<article data-item-id="${t.id}" data-completed="${t.completed}" class="task entry-${kind} ${t.completed ? 'done' : ''} ${state.selected === t.id ? 'selected' : ''}">${kind === 'task' ? `<button class="check ${t.completed ? 'checked' : ''}" data-check="${t.id}" aria-label="${t.completed ? tr('markIncomplete') : tr('markComplete')}">${t.completed ? '✓' : ''}</button>` : `<span class="entry-symbol" aria-label="${kindName(kind)}">${modes[kind].icon}</span>`}<button class="task-content" data-open="${t.id}" ${kind === 'table' ? `aria-label="${tr('editTableRow')}"` : ''}>${content}${meta(t)}</button></article>`;
+        : kind === 'doc'
+          ? `<span>${esc(t.title)}</span>${excerpt(t.note) ? `<span class="inline-note">${esc(excerpt(t.note))}</span>` : ''}`
+          : `<span>${esc(t.title)}</span>${t.note ? `<span class="inline-note">${esc(t.note)}</span>` : ''}`;
+  return `<article data-item-id="${t.id}" data-completed="${t.completed}" class="task entry-${kind} ${t.completed ? 'done' : ''} ${state.selected === t.id ? 'selected' : ''}">${kind === 'task' ? `<button class="check ${t.completed ? 'checked' : ''}" data-check="${t.id}" aria-label="${t.completed ? tr('markIncomplete') : tr('markComplete')}">${t.completed ? '✓' : ''}</button>` : `<span class="entry-symbol" aria-label="${kindName(kind)}">${modes[kind].icon}</span>`}<button class="task-content" data-open="${t.id}" ${kind === 'table' ? `aria-label="${tr('editTableRow')}"` : kind === 'doc' ? `aria-label="${esc(tr('openDoc', { name: t.title }))}"` : ''}>${content}${meta(t)}</button></article>`;
 }
 
 function cellInputs(cells, target, labeled = false) {
@@ -448,10 +481,11 @@ function composer() {
       ? `<input id="new-task" name="title" placeholder="${tr('addTask')}" autocomplete="off" maxlength="500" required aria-label="${tr('newTask')}" enterkeyhint="done" value="${esc(state.drafts.task)}">`
       : mode === 'memo'
         ? `<textarea id="new-memo" name="note" placeholder="${tr('addMemo')}" maxlength="10000" required aria-label="${tr('newMemo')}" rows="1">${esc(state.drafts.memo)}</textarea>`
-        : `<div class="cell-inputs">${cellInputs(state.drafts.cells, 'new')}</div>`;
-  return `<footer class="composer mode-${mode}"><div class="mode-switch" role="group" aria-label="${tr('inputMode')}">${Object.entries(
-    modes,
-  )
+        : mode === 'doc'
+          ? `<input id="new-doc" name="title" placeholder="${tr('addDoc')}" autocomplete="off" maxlength="500" required aria-label="${tr('newDoc')}" enterkeyhint="done" value="${esc(state.drafts.doc)}">`
+          : `<div class="cell-inputs">${cellInputs(state.drafts.cells, 'new')}</div>`;
+  const available = Object.entries(modes).filter(([key]) => modeAvailable(key));
+  return `<footer class="composer mode-${mode}"><div class="mode-switch modes-${available.length}" role="group" aria-label="${tr('inputMode')}">${available
     .map(
       ([key, m]) =>
         `<button type="button" data-mode="${key}" class="mode-${key}" aria-pressed="${mode === key}"><span aria-hidden="true">${m.icon}</span>${tr(m.name)}</button>`,
@@ -475,6 +509,519 @@ function detail(t) {
       ? `<div class="steps"><p class="field-label">${tr('steps')}</p>${t.steps.map((s) => `<div class="step"><input type="checkbox" aria-label="${esc(s.title)}" data-step="${esc(s.id)}" ${s.completed ? 'checked' : ''}><span class="${s.completed ? 'strike' : ''}">${esc(s.title)}</span><button type="button" class="icon-button" data-remove-step="${esc(s.id)}" aria-label="${tr('removeStep')}">×</button></div>`).join('')}<form id="step-form" class="inline-add"><input class="control" name="step" placeholder="${tr('addStep')}" maxlength="500" required aria-label="${tr('newStep')}" autocomplete="off" enterkeyhint="done"><button class="save" type="submit">${tr('add')}</button></form></div>`
       : '';
   return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea></form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
+}
+// Documents open as their own page (#doc/<id>) so the browser and Android back buttons return
+// to the list. The body is a live-preview editor (see markdown.js) that never re-renders the page.
+const docHash = () => {
+  const m = location.hash.match(/^#doc\/(.+)$/);
+  try {
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch {
+    return null;
+  }
+};
+state.doc = docHash();
+function docDraftFor(t) {
+  if (state.docDraft?.id !== t.id)
+    state.docDraft = { id: t.id, title: t.title, note: t.note, status: 'saved', sel: null };
+  return state.docDraft;
+}
+// Fields that differ from the saved document, or null when there is nothing to save.
+function docChanges() {
+  const d = state.docDraft;
+  const t = d && state.tasks.find((x) => x.id === d.id);
+  if (!t) return null;
+  const changes = {};
+  if (d.note !== t.note) changes.note = d.note;
+  if (d.title.trim() && d.title.trim() !== t.title) changes.title = d.title.trim();
+  return Object.keys(changes).length ? changes : null;
+}
+const docStatusText = { saved: 'docSaved', saving: 'docSaving', unsaved: 'docUnsaved' };
+function setDocStatus(d, status) {
+  d.status = status;
+  if (state.docDraft !== d) return;
+  const el = $('[data-doc-status]');
+  if (el) {
+    el.textContent = tr(docStatusText[status]);
+    el.dataset.state = status;
+  }
+}
+let docSaves = Promise.resolve();
+let docTimer = 0;
+function scheduleDocSave() {
+  const d = state.docDraft;
+  if (!d) return;
+  setDocStatus(d, 'unsaved');
+  clearTimeout(docTimer);
+  docTimer = setTimeout(saveDoc, 700);
+}
+// Saves run one at a time, and never re-render: the editor keeps its own DOM while typing.
+function saveDoc() {
+  clearTimeout(docTimer);
+  const d = state.docDraft;
+  if (!d) return docSaves;
+  docSaves = docSaves.then(() =>
+    run(async () => {
+      if (state.docDraft !== d) return;
+      const changes = docChanges();
+      if (!changes) return setDocStatus(d, 'saved');
+      setDocStatus(d, 'saving');
+      try {
+        const saved = await api('/tasks/' + d.id, 'PATCH', changes);
+        state.tasks = state.tasks.map((x) => (x.id === d.id ? saved : x));
+      } finally {
+        setDocStatus(d, docChanges() && state.docDraft === d ? 'unsaved' : 'saved');
+      }
+    }),
+  );
+  return docSaves;
+}
+addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && state.docDraft) saveDoc();
+});
+// From popstate the URL already names the next page, so it must not be touched.
+function leaveDoc(clearHash = true) {
+  if (!state.doc) return;
+  if (state.docDraft) saveDoc();
+  state.doc = null;
+  state.docDraft = null;
+  liveEditor = null;
+  if (clearHash && docHash()) history.replaceState(null, '', location.pathname + location.search);
+}
+function openDoc(id) {
+  closeDetail();
+  state.doc = id;
+  state.docDraft = null;
+  state.mobile = false;
+  history.pushState({ doc: id }, '', '#doc/' + encodeURIComponent(id));
+  render();
+  if ($('.doc-scroll')) $('.doc-scroll').scrollTop = 0;
+  // A new, empty document starts with the cursor in its body.
+  if (!state.tasks.find((x) => x.id === id)?.note) liveEditor?.focus();
+}
+function docBack() {
+  if (history.state?.doc && history.state.doc === state.doc) return history.back();
+  leaveDoc();
+  render();
+}
+addEventListener('popstate', () => {
+  const id = docHash();
+  if (id === state.doc) return;
+  leaveDoc(false);
+  state.doc = id;
+  if (token) render();
+});
+function docPage(t) {
+  const d = docDraftFor(t);
+  const list = state.lists.find((l) => l.id === t.listId);
+  const body = state.docRaw
+    ? `<textarea id="doc-raw" class="doc-raw" aria-label="${tr('docSource')}" spellcheck="false"></textarea>`
+    : `<div id="doc-editor" class="doc-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${tr('docBody')}" data-placeholder="${tr('docPlaceholder')}" spellcheck="false"></div>`;
+  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span><button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page"><textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea><div class="doc-props"><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div>${body}</article></div></main>`;
+}
+const autosize = (el) => {
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+};
+let liveEditor = null;
+document.addEventListener('selectionchange', () => liveEditor?.updateActive());
+// A contenteditable editor whose model is the Markdown text, one <div class="ln"> per line.
+// Typing is left to the browser and read back from the DOM; Enter, paste and undo are handled
+// here so the DOM never drifts from the one-line-per-div shape.
+function createLiveEditor(el, text, onChange) {
+  let lines = text.split('\n');
+  let composing = false;
+  const undoStack = [];
+  let redoStack = [];
+  let lastUndo = { at: 0, kind: '' };
+  const lineStart = (i) => lines.slice(0, i).reduce((n, l) => n + l.length + 1, 0);
+  const lineAt = (pos) => {
+    let i = 0;
+    while (i < lines.length - 1 && pos > lineStart(i) + lines[i].length) i++;
+    return i;
+  };
+  const inCode = (i) => lines.slice(0, i).filter((l) => /^\s*```/.test(l)).length % 2 === 1;
+  function paint() {
+    const out = renderLines(lines.join('\n'));
+    while (el.childNodes.length > out.length || (el.lastChild && el.lastChild.nodeName !== 'DIV'))
+      el.lastChild.remove();
+    [...el.childNodes].forEach((node, i) => node.nodeName !== 'DIV' && node.remove());
+    out.forEach((line, i) => {
+      let div = el.children[i];
+      if (!div) div = el.appendChild(document.createElement('div'));
+      if (div.dataset.src !== lines[i] || div.dataset.kind !== line.cls) {
+        div.innerHTML = line.html;
+        div.dataset.src = lines[i];
+        div.dataset.kind = line.cls;
+      }
+      div.className = 'ln ' + line.cls + (div.classList.contains('active') ? ' active' : '');
+    });
+    el.classList.toggle('is-empty', lines.length === 1 && !lines[0]);
+  }
+  // Reads the lines back from the DOM, tolerating whatever shape a native edit left behind.
+  function readNodes(root) {
+    const out = [];
+    let current = null;
+    const visit = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) current = (current ?? '') + child.data;
+        else if (child.nodeName === 'DIV' || child.nodeName === 'P') {
+          if (current !== null) out.push(current);
+          current = '';
+          visit(child);
+          out.push(current);
+          current = null;
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          current ??= '';
+          visit(child);
+        }
+      }
+    };
+    visit(root);
+    if (current !== null) out.push(current);
+    return out;
+  }
+  const wellFormed = () =>
+    [...el.childNodes].every((n) => n.nodeName === 'DIV' && !n.querySelector('div, p'));
+  function offsetOf(node, offset) {
+    if (wellFormed() && node !== el) {
+      let line = node;
+      while (line.parentNode !== el) line = line.parentNode;
+      const range = document.createRange();
+      range.setStart(line, 0);
+      range.setEnd(node, offset);
+      return lineStart([...el.children].indexOf(line)) + range.toString().length;
+    }
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.setEnd(node, offset);
+    return readNodes(range.cloneContents()).join('\n').length;
+  }
+  function getSel() {
+    const sel = getSelection();
+    if (!sel.rangeCount || !el.contains(sel.anchorNode)) return null;
+    const a = offsetOf(sel.anchorNode, sel.anchorOffset);
+    const f = offsetOf(sel.focusNode, sel.focusOffset);
+    return { start: Math.min(a, f), end: Math.max(a, f) };
+  }
+  function domPoint(pos) {
+    const i = lineAt(pos);
+    let off = pos - lineStart(i);
+    const div = el.children[i];
+    const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      // At the end of a hidden syntax mark, prefer the start of the visible text after it.
+      if (off < n.length || (off === n.length && !n.parentNode.closest('.md-mark')))
+        return [n, off];
+      off -= n.length;
+    }
+    return [
+      div,
+      div.lastChild?.nodeName === 'BR' ? div.childNodes.length - 1 : div.childNodes.length,
+    ];
+  }
+  function setSel(start, end = start) {
+    const sel = getSelection();
+    const range = document.createRange();
+    range.setStart(...domPoint(start));
+    range.setEnd(...domPoint(end));
+    sel.removeAllRanges();
+    sel.addRange(range);
+    updateActive();
+    const rect = range.getBoundingClientRect();
+    const scroller = el.closest('.doc-scroll');
+    if (scroller && rect.height) {
+      const box = scroller.getBoundingClientRect();
+      if (rect.bottom > box.bottom - 40) scroller.scrollTop += rect.bottom - box.bottom + 80;
+      else if (rect.top < box.top) scroller.scrollTop -= box.top - rect.top + 40;
+    }
+  }
+  // Lines under the caret or selection show their raw Markdown; the rest stay rendered.
+  function updateActive() {
+    const sel = getSelection();
+    const focused = document.activeElement === el && sel.rangeCount && el.contains(sel.anchorNode);
+    let from = -1,
+      to = -1;
+    if (focused) {
+      const top = (node) => {
+        if (node === el) return Math.min(sel.anchorOffset, el.children.length - 1);
+        while (node.parentNode !== el) node = node.parentNode;
+        return [...el.children].indexOf(node);
+      };
+      [from, to] = [top(sel.anchorNode), top(sel.focusNode)].sort((a, b) => a - b);
+    }
+    [...el.children].forEach((div, i) => div.classList.toggle('active', i >= from && i <= to));
+  }
+  const snapshot = () => ({ text: lines.join('\n'), ...(getSel() ?? { start: 0, end: 0 }) });
+  function pushUndo(kind) {
+    const now = Date.now();
+    if (kind === 'force' || kind !== lastUndo.kind || now - lastUndo.at > 1000) {
+      undoStack.push(snapshot());
+      if (undoStack.length > 200) undoStack.shift();
+    }
+    redoStack = [];
+    lastUndo = { at: now, kind };
+  }
+  function restore(from, to) {
+    if (!from.length) return;
+    to.push(snapshot());
+    const s = from.pop();
+    lines = s.text.split('\n');
+    paint();
+    setSel(s.start, s.end);
+    lastUndo = { at: 0, kind: '' };
+    onChange(lines.join('\n'));
+  }
+  function apply(next, start, end = start) {
+    pushUndo('force');
+    lines = next.split('\n');
+    paint();
+    setSel(start, end);
+    onChange(next);
+  }
+  function sync() {
+    lines = readNodes(el);
+    if (!lines.length) lines = [''];
+    const sel = getSel();
+    paint();
+    if (sel) setSel(sel.start, sel.end);
+    onChange(lines.join('\n'));
+  }
+  function insertText(insert) {
+    const sel = getSel();
+    if (!sel) return;
+    const value = lines.join('\n');
+    apply(value.slice(0, sel.start) + insert + value.slice(sel.end), sel.start + insert.length);
+  }
+  function enter(soft) {
+    const sel = getSel();
+    if (!sel) return;
+    const value = lines.join('\n');
+    const i = lineAt(sel.start);
+    const line = lines[i];
+    const col = sel.start - lineStart(i);
+    let insert = '\n';
+    if (!soft && !inCode(i) && sel.start === sel.end) {
+      const marker = lineMarker(line);
+      // Enter on an empty list item steps out one level, then out of the list.
+      if (marker && line === marker) {
+        const next = /^\s{2}/.test(line) ? line.slice(2) : '';
+        lines[i] = next;
+        return apply(lines.join('\n'), lineStart(i) + next.length);
+      }
+      if (marker && col >= marker.length) insert += linePrefix(line);
+      // Opening a code fence adds its closing fence.
+      if (
+        /^\s*```[\w+-]*$/.test(line) &&
+        col === line.length &&
+        !lines.slice(i + 1).some((l) => /^\s*```/.test(l))
+      )
+        return apply(value.slice(0, sel.start) + '\n\n```' + value.slice(sel.end), sel.start + 1);
+    }
+    apply(value.slice(0, sel.start) + insert + value.slice(sel.end), sel.start + insert.length);
+  }
+  function indent(outdent) {
+    const sel = getSel();
+    if (!sel) return false;
+    const first = lineAt(sel.start);
+    const last = lineAt(sel.end);
+    if (!lines.slice(first, last + 1).every((l) => lineMarker(l) && !l.startsWith('>')))
+      return false;
+    let { start, end } = sel;
+    for (let i = first; i <= last; i++) {
+      const n = outdent ? lines[i].match(/^ {0,2}/)[0].length : -2;
+      lines[i] = outdent ? lines[i].slice(n) : '  ' + lines[i];
+      if (i === first) start = Math.max(lineStart(i), start - n);
+      end -= n;
+    }
+    apply(lines.join('\n'), start, end);
+    return true;
+  }
+  function wrap(markText) {
+    const sel = getSel();
+    if (!sel) return;
+    const value = lines.join('\n');
+    const inner = value.slice(sel.start, sel.end);
+    apply(
+      value.slice(0, sel.start) + markText + inner + markText + value.slice(sel.end),
+      sel.start + markText.length,
+      sel.end + markText.length,
+    );
+  }
+  el.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+      e.preventDefault();
+      return e.inputType === 'historyUndo'
+        ? restore(undoStack, redoStack)
+        : restore(redoStack, undoStack);
+    }
+    if (e.isComposing || composing) return;
+    if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+      e.preventDefault();
+      return enter(e.inputType === 'insertLineBreak');
+    }
+    if (e.inputType.startsWith('insertFrom')) {
+      e.preventDefault();
+      const pasted = e.dataTransfer?.getData('text/plain');
+      if (pasted != null && e.inputType !== 'insertFromDrop')
+        insertText(pasted.replace(/\r\n?/g, '\n'));
+      return;
+    }
+    pushUndo(e.inputType);
+  });
+  el.addEventListener('paste', (e) => {
+    e.preventDefault();
+    insertText((e.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n'));
+  });
+  el.addEventListener('drop', (e) => e.preventDefault());
+  el.addEventListener('input', (e) => {
+    if (!e.isComposing && !composing) sync();
+  });
+  el.addEventListener('compositionstart', () => {
+    composing = true;
+    pushUndo('compose');
+  });
+  el.addEventListener('compositionend', () => {
+    composing = false;
+    sync();
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (mod && (key === 'z' || key === 'y')) {
+      e.preventDefault();
+      return key === 'z' && !e.shiftKey
+        ? restore(undoStack, redoStack)
+        : restore(redoStack, undoStack);
+    }
+    if (mod && (key === 'b' || key === 'i')) {
+      e.preventDefault();
+      return wrap(key === 'b' ? '**' : '*');
+    }
+    if (e.key === 'Tab') {
+      const sel = getSel();
+      if (indent(e.shiftKey)) e.preventDefault();
+      else if (sel && inCode(lineAt(sel.start)) && !e.shiftKey) {
+        e.preventDefault();
+        insertText('  ');
+      }
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      el.blur();
+    }
+  });
+  // Checkboxes toggle in place and links open on click; neither moves the caret.
+  el.addEventListener('mousedown', (e) => {
+    const box = e.target.closest('.md-check');
+    const link = e.target.closest('.md-link');
+    if (!box && !link) return;
+    let line = e.target;
+    while (line.parentNode !== el) line = line.parentNode;
+    const i = [...el.children].indexOf(line);
+    if (link) {
+      if (line.classList.contains('active') && !e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const a = document.createElement('a');
+      a.href = link.dataset.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      return a.click();
+    }
+    e.preventDefault();
+    const sel = document.activeElement === el ? getSel() : null;
+    lines[i] = lines[i].replace(/\[[ xX]\]/, (m) => (m === '[ ]' ? '[x]' : '[ ]'));
+    pushUndo('force');
+    paint();
+    if (sel) setSel(sel.start, sel.end);
+    onChange(lines.join('\n'));
+  });
+  el.addEventListener('blur', () => updateActive());
+  paint();
+  return {
+    updateActive() {
+      if (document.activeElement === el) updateActive();
+    },
+    selection: getSel,
+    focus(pos = 0, end = pos) {
+      el.focus({ preventScroll: true });
+      setSel(Math.min(pos, lines.join('\n').length), Math.min(end, lines.join('\n').length));
+    },
+  };
+}
+function bindDoc() {
+  const t = state.tasks.find((x) => x.id === state.doc);
+  const d = docDraftFor(t);
+  $('[data-mobile]').onclick = () => {
+    state.mobile = !state.mobile;
+    render();
+  };
+  $('[data-doc-back]').onclick = docBack;
+  $('[data-doc-raw]').onclick = () => {
+    state.docRaw = !state.docRaw;
+    render();
+    if (state.docRaw) $('#doc-raw').focus();
+    else liveEditor?.focus(0);
+  };
+  $('[data-doc-delete]').onclick = () =>
+    run(async () => {
+      await saveDoc();
+      const task = state.tasks.find((x) => x.id === d.id);
+      if (!task) return;
+      docBack();
+      deleteTask(task);
+    });
+  $('#doc-list').onchange = (e) =>
+    run(async () => {
+      await saveDoc();
+      await patch(d.id, { listId: e.target.value });
+    });
+  const title = $('#doc-title');
+  title.value = d.title;
+  autosize(title);
+  title.oninput = () => {
+    if (title.value.includes('\n')) title.value = title.value.replaceAll('\n', ' ');
+    d.title = title.value;
+    autosize(title);
+    scheduleDocSave();
+  };
+  title.onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (state.docRaw) $('#doc-raw').focus();
+    else liveEditor?.focus(0);
+  };
+  title.onblur = () => {
+    if (d.title.trim()) return;
+    d.title = state.tasks.find((x) => x.id === d.id)?.title ?? d.title;
+    title.value = d.title;
+    autosize(title);
+    toast(tr('contentRequired'));
+  };
+  const raw = $('#doc-raw');
+  if (raw) {
+    liveEditor = null;
+    raw.value = d.note;
+    autosize(raw);
+    raw.oninput = () => {
+      d.note = raw.value;
+      autosize(raw);
+      scheduleDocSave();
+    };
+    return;
+  }
+  // A page re-render rebuilds the editor; put the caret back where it was.
+  const editor = $('#doc-editor');
+  const hadFocus = document.activeElement === editor;
+  liveEditor = createLiveEditor(editor, d.note, (note) => {
+    d.note = note;
+    scheduleDocSave();
+  });
+  if (hadFocus && d.sel) liveEditor.focus(d.sel.start, d.sel.end);
+  editor.addEventListener('keyup', () => (d.sel = liveEditor.selection()));
+  editor.addEventListener('mouseup', () => (d.sel = liveEditor.selection()));
 }
 // The desktop preload and the Android WebView bridge expose the same two calls to the settings page.
 const appShell =
@@ -557,7 +1104,7 @@ function focusSelector(el) {
   const scope = el.parentElement?.closest('[id]');
   return `${scope ? '#' + CSS.escape(scope.id) + ' ' : ''}[${attr.name}="${CSS.escape(attr.value)}"]`;
 }
-const scrollAreas = ['.task-list', '.detail', '.sidebar nav', '.server-main'];
+const scrollAreas = ['.task-list', '.detail', '.sidebar nav', '.server-main', '.doc-scroll'];
 let composing = false;
 let renderPending = false;
 document.addEventListener('compositionstart', () => (composing = true), true);
@@ -609,16 +1156,25 @@ function renderAll() {
         query: state.query,
         sort: state.sort,
       });
-  const selected = isServer ? null : state.tasks.find((t) => t.id === state.selected);
+  const docTask =
+    !isServer && state.doc ? state.tasks.find((t) => t.id === state.doc && t.kind === 'doc') : null;
+  // The document may have been deleted or moved out of reach; fall back to the list.
+  if (state.doc && !docTask) {
+    state.doc = null;
+    state.docDraft = null;
+  }
+  const selected = isServer || docTask ? null : state.tasks.find((t) => t.id === state.selected);
   const mainHtml = isServer
     ? serverSettings()
-    : `<main><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${esc(title)}</h1><p>${state.query ? tr('resultsFor', { query: esc(state.query) }) : tr('itemCount', { n: active.length })}</p></div></div><div class="toolbar"><label class="toolbar-sort"><span class="sr-only">${tr('sort')}</span><select id="sort" class="control">${Object.entries(
-        sorts,
-      )
-        .map(([value, name]) => `<option value="${value}">${tr(name)}</option>`)
-        .join(
-          '',
-        )}</select></label><button type="button" class="icon-button" data-menu aria-label="${tr('listMenu')}">•••</button>${state.menu ? `<div class="menu"><button type="button" data-toggle-done>${state.showDone ? tr('hideCompleted') : tr('showCompleted')}</button>${!state.query && state.lists.some((l) => l.id === state.view) ? `<button type="button" data-rename>${tr('renameList')}</button>` : ''}${!state.query && state.lists.some((l) => l.id === state.view) ? `<button type="button" class="danger" data-delete-list>${tr('deleteList')}</button>` : ''}</div>` : ''}</div></header><section class="task-list" aria-label="${tr('taskList')}">${active.map(row).join('')}${!active.length && !done.length ? (state.query ? `<div class="empty"><p>${tr('noMatches')}</p></div>` : `<div class="empty"><p>${tr('noItems')}</p><small>${tr('noItemsHint')}</small></div>`) : ''}${done.length ? `<button class="completed-toggle" data-toggle-done>${state.showDone ? '⌄' : '›'} ${tr('completed')} <small>${done.length}</small></button>${state.showDone ? done.map(row).join('') : ''}` : ''}</section>${composer()}</main>`;
+    : docTask
+      ? docPage(docTask)
+      : `<main><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${esc(title)}</h1><p>${state.query ? tr('resultsFor', { query: esc(state.query) }) : tr('itemCount', { n: active.length })}</p></div></div><div class="toolbar"><label class="toolbar-sort"><span class="sr-only">${tr('sort')}</span><select id="sort" class="control">${Object.entries(
+          sorts,
+        )
+          .map(([value, name]) => `<option value="${value}">${tr(name)}</option>`)
+          .join(
+            '',
+          )}</select></label><button type="button" class="icon-button" data-menu aria-label="${tr('listMenu')}">•••</button>${state.menu ? `<div class="menu"><button type="button" data-toggle-done>${state.showDone ? tr('hideCompleted') : tr('showCompleted')}</button>${!state.query && state.lists.some((l) => l.id === state.view) ? `<button type="button" data-rename>${tr('renameList')}</button>` : ''}${!state.query && state.lists.some((l) => l.id === state.view) ? `<button type="button" class="danger" data-delete-list>${tr('deleteList')}</button>` : ''}</div>` : ''}</div></header><section class="task-list" aria-label="${tr('taskList')}">${active.map(row).join('')}${!active.length && !done.length ? (state.query ? `<div class="empty"><p>${tr('noMatches')}</p></div>` : `<div class="empty"><p>${tr('noItems')}</p><small>${tr('noItemsHint')}</small></div>`) : ''}${done.length ? `<button class="completed-toggle" data-toggle-done>${state.showDone ? '⌄' : '›'} ${tr('completed')} <small>${done.length}</small></button>${state.showDone ? done.map(row).join('') : ''}` : ''}</section>${composer()}</main>`;
   $('#app').innerHTML =
     `<aside class="sidebar ${state.mobile ? 'mobile-open' : ''}"><div class="brand"><span>✓</span> BEST TODO</div>${demo ? `<div class="demo-banner">${tr('demoBanner', { time: esc(new Date(demo.nextResetAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })) })}</div>` : ''}<div class="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="search" aria-label="${tr('searchTasks')}" placeholder="${tr('search')}" value="${esc(state.query)}" autocomplete="off" enterkeyhint="search">${state.query ? `<button type="button" class="icon-button" data-clear-search aria-label="${tr('clearSearch')}">×</button>` : ''}</div><nav>${
       state.lists.some((l) => l.pinned)
@@ -804,7 +1360,7 @@ function bind() {
   if ($('#csv-form')) {
     $('[data-export-csv]').onclick = () =>
       run(async () => {
-        const [lists, tasks] = await Promise.all([api('/lists'), api('/tasks')]);
+        const [lists, tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
         const url = URL.createObjectURL(
           new Blob([exportCsv(lists, tasks)], { type: 'text/csv;charset=utf-8' }),
         );
@@ -853,7 +1409,7 @@ function bind() {
     bindReordering($('.task-list'), state.sort === 'manual', async (id, targetId, position) => {
       await run(async () => {
         state.tasks = withoutPendingDelete(
-          await api('/tasks/reorder', 'POST', { id, targetId, position }),
+          await api('/tasks/reorder?include=doc', 'POST', { id, targetId, position }),
         );
         render();
         document
@@ -866,6 +1422,7 @@ function bind() {
     (b) =>
       (b.onclick = () => {
         closeDetail();
+        leaveDoc();
         state.view = b.dataset.view;
         state.query = '';
         state.menu = false;
@@ -879,6 +1436,7 @@ function bind() {
     if (state.query === search.value) return;
     const start = search.selectionStart;
     const end = search.selectionEnd;
+    leaveDoc();
     state.query = search.value;
     render();
     $('#search').focus();
@@ -978,6 +1536,7 @@ function bind() {
     };
     return;
   }
+  if ($('.doc-main')) return bindDoc();
   $('#sort').onchange = (e) => {
     state.sort = e.target.value;
     savePrefs();
@@ -1000,6 +1559,8 @@ function bind() {
   document.querySelectorAll('[data-open]').forEach(
     (b) =>
       (b.onclick = () => {
+        if (state.tasks.find((t) => t.id === b.dataset.open)?.kind === 'doc')
+          return openDoc(b.dataset.open);
         openDetail(b.dataset.open);
         render();
       }),
@@ -1034,6 +1595,17 @@ function bind() {
       state.drafts.task = e.target.value;
     };
     $('#new-task').onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!state.saving && !e.isComposing && e.keyCode !== 229) $('#add-form').requestSubmit();
+      }
+    };
+  }
+  if ($('#new-doc')) {
+    $('#new-doc').oninput = (e) => {
+      state.drafts.doc = e.target.value;
+    };
+    $('#new-doc').onkeydown = (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         if (!state.saving && !e.isComposing && e.keyCode !== 229) $('#add-form').requestSubmit();
@@ -1099,13 +1671,13 @@ function bind() {
     if (state.saving) return;
     const mode = state.mode;
     const payload =
-      mode === 'task'
-        ? { title: state.drafts.task.trim() }
+      mode === 'task' || mode === 'doc'
+        ? { title: state.drafts[mode].trim() }
         : mode === 'memo'
           ? { note: state.drafts.memo.trim() }
           : { cells: [...state.drafts.cells] };
     if (
-      (mode === 'task' && !payload.title) ||
+      ((mode === 'task' || mode === 'doc') && !payload.title) ||
       (mode === 'memo' && !payload.note) ||
       (mode === 'table' && !payload.cells.some((c) => c.trim()))
     ) {
@@ -1237,6 +1809,7 @@ document.addEventListener('keydown', (e) => {
   if (state.menu) state.menu = false;
   else if (state.mobile) state.mobile = false;
   else if (state.selected) closeDetail();
+  else if (state.doc) return docBack();
   else return;
   render();
 });

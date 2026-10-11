@@ -70,7 +70,11 @@ function createWindow() {
       preload: fileURLToPath(new URL('preload.cjs', import.meta.url)),
     },
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Links in documents open in the system browser, never inside the app window.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
   window.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin) event.preventDefault();
   });

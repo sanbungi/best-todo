@@ -15,7 +15,7 @@ import { seed } from './seed.js';
 import { demoMode, demoLimits, startDemo } from './demo.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { entryKind, entryCells } from './entry-validation.js';
+import { entryKind, entryCells, noteLimit } from './entry-validation.js';
 import { apiError, describe, requestLanguage, serverError } from './messages.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -95,6 +95,11 @@ function cleanText(value, name, max = 500, empty = false) {
     fail(400, 'invalidField', { field: name });
   return value.trim();
 }
+// Markdown keeps leading indentation and blank lines, so a document body is stored as typed.
+const cleanNote = (value, kind) =>
+  kind === 'doc'
+    ? (cleanText(value, 'note', noteLimit(kind), true), value)
+    : cleanText(value, 'note', noteLimit(kind), kind !== 'memo');
 function date(value) {
   if (value === '') return value;
   if (
@@ -107,19 +112,30 @@ function date(value) {
   return value;
 }
 async function body(req, maxBytes = 100000) {
-  let data = '';
+  // Decode once at the end: a multi-byte character can be split across chunks.
+  const parts = [];
+  let size = 0;
   for await (const part of req) {
-    data += part;
-    if (Buffer.byteLength(data) > maxBytes) fail(413, 'payloadTooLarge');
+    size += part.length;
+    if (size > maxBytes) fail(413, 'payloadTooLarge');
+    parts.push(part);
   }
   try {
-    const v = JSON.parse(data);
+    const v = JSON.parse(Buffer.concat(parts).toString('utf8'));
     if (!v || Array.isArray(v) || typeof v !== 'object') throw Error();
     return v;
   } catch {
     fail(400, 'invalidJson');
   }
 }
+// Clients released before documents existed crash on unknown kinds, so they only see
+// documents when they ask for them with ?include=doc.
+const forClient = (url, rows) =>
+  url.searchParams.get('include')?.split(',').includes('doc')
+    ? rows
+    : rows.filter((row) => row.kind !== 'doc');
+// Document bodies can be long; other requests keep the small default limit.
+const entryBodyBytes = 1000000;
 function demoQuota(table, adding = 1) {
   if (!demoMode || !adding) return;
   if (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n + adding > demoLimits[table])
@@ -155,7 +171,8 @@ export const server = http.createServer(async (req, res) => {
         res.writeHead(204);
         return res.end();
       }
-      if (p === '/api/health' && method === 'GET') return send(200, { status: 'ok' });
+      if (p === '/api/health' && method === 'GET')
+        return send(200, { status: 'ok', features: ['doc'] });
       if (p === '/api/demo' && method === 'GET') {
         if (!demoMode) fail(404, 'apiNotFound');
         return send(200, { ...demoCredentials, nextResetAt: nextDemoResetAt() });
@@ -198,7 +215,7 @@ export const server = http.createServer(async (req, res) => {
             const list = cleanText(item.list, 'listName', 100);
             const kind = entryKind(item.kind);
             const cells = entryCells(item.cells, kind);
-            const note = cleanText(item.note, 'note', 10000, kind !== 'memo');
+            const note = cleanNote(item.note, kind);
             const title =
               kind === 'memo'
                 ? note.slice(0, 500)
@@ -338,7 +355,10 @@ export const server = http.createServer(async (req, res) => {
       if (p === '/api/tasks' && method === 'GET')
         return send(
           200,
-          db.prepare('SELECT * FROM tasks ORDER BY sortOrder, rowid').all().map(decode),
+          forClient(
+            url,
+            db.prepare('SELECT * FROM tasks ORDER BY sortOrder, rowid').all().map(decode),
+          ),
         );
       if (p === '/api/tasks/reorder' && method === 'POST') {
         const b = await body(req);
@@ -369,16 +389,16 @@ export const server = http.createServer(async (req, res) => {
           db.exec('ROLLBACK');
           throw error;
         }
-        return send(200, ordered.map(decode));
+        return send(200, forClient(url, ordered.map(decode)));
       }
       if (p === '/api/tasks' && method === 'POST') {
-        const b = await body(req);
+        const b = await body(req, entryBodyBytes);
         const listId = cleanText(b.listId, 'listId');
         listExists(listId);
         demoQuota('tasks');
         const kind = entryKind(b.kind),
           cells = entryCells(b.cells ?? [], kind);
-        const note = cleanText(b.note ?? '', 'note', 10000, kind !== 'memo');
+        const note = cleanNote(b.note ?? '', kind);
         const title =
           kind === 'memo'
             ? note.slice(0, 500)
@@ -416,11 +436,11 @@ export const server = http.createServer(async (req, res) => {
           return send(200, { deleted: true });
         }
         if (method === 'PATCH') {
-          const b = await body(req);
+          const b = await body(req, entryBodyBytes);
           const next = { ...old };
           for (const key of Object.keys(b)) {
-            if (['title', 'note', 'listId'].includes(key))
-              next[key] = cleanText(b[key], key, key === 'note' ? 10000 : 500, key === 'note');
+            if (key === 'note') next.note = cleanNote(b.note, old.kind);
+            else if (['title', 'listId'].includes(key)) next[key] = cleanText(b[key], key);
             else if (['completed', 'important'].includes(key)) {
               if (typeof b[key] !== 'boolean') fail(400, 'booleanRequired');
               next[key] = b[key];

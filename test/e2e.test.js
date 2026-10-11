@@ -253,7 +253,7 @@ test(
       assert.equal(await page.locator('.empty-drag-image').count(), 0);
       await transfer.dispose();
       const moved = page.waitForResponse(
-        (response) => response.url().endsWith('/api/tasks/reorder') && response.status() === 200,
+        (response) => response.url().includes('/api/tasks/reorder') && response.status() === 200,
       );
       await memo.locator('.task-content').dragTo(table, { targetPosition: { x: 40, y: 5 } });
       await moved;
@@ -280,6 +280,44 @@ test(
       await memo.waitFor();
       await page.reload();
       await memo.waitFor();
+      // Documents are named in the composer and written in a live-preview editor.
+      await modes.getByRole('button', { name: 'ドキュメント' }).click();
+      await page.getByRole('textbox', { name: '新しいドキュメント' }).fill('議事録');
+      await page.getByRole('textbox', { name: '新しいドキュメント' }).press('Enter');
+      await page.getByRole('button', { name: '議事録を開く' }).click();
+      assert.match(page.url(), /#doc\//);
+      // An empty document starts with the cursor in its body.
+      const editor = page.getByRole('textbox', { name: '本文', exact: true });
+      await page.keyboard.type('# 決定事項');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('- [ ] 資料を送る');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('**来週**に続き');
+      const lines = () => editor.locator('.ln').evaluateAll((ls) => ls.map((l) => l.textContent));
+      assert.deepEqual(await lines(), ['# 決定事項', '- [ ] 資料を送る', '**来週**に続き']);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await lines(), ['# 決定事項', '- [ ] 資料を送る', '']);
+      await page.keyboard.press('Control+Shift+z');
+      // Only the line with the caret shows its syntax; the others render.
+      assert.equal(await editor.locator('.ln.active').textContent(), '**来週**に続き');
+      assert.equal(await editor.locator('.md-h1 .md-mark').isVisible(), false);
+      await editor.locator('.md-check').click();
+      assert.equal(await editor.locator('.ln').nth(1).textContent(), '- [x] 資料を送る');
+      await page.locator('[data-doc-status][data-state="saved"]').waitFor();
+      await page.reload();
+      assert.deepEqual(await lines(), ['# 決定事項', '- [x] 資料を送る', '**来週**に続き']);
+      assert.equal(await editor.locator('strong').textContent(), '来週');
+      assert.equal(
+        await page.getByRole('textbox', { name: 'ドキュメント名' }).inputValue(),
+        '議事録',
+      );
+      await page.getByRole('button', { name: 'マイタスクに戻る' }).click();
+      const doc = page.locator('article.entry-doc').filter({ hasText: '議事録' });
+      await doc.getByText('決定事項', { exact: true }).waitFor();
+      await page.getByRole('textbox', { name: 'タスクを検索' }).fill('来週');
+      await doc.waitFor();
+      await page.getByRole('textbox', { name: 'タスクを検索' }).fill('');
       // Narrow screens keep mode buttons and column inputs reachable.
       await page.setViewportSize({ width: 390, height: 844 });
       await modes.getByRole('button', { name: '表' }).click();

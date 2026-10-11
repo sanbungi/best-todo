@@ -219,7 +219,17 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
-            return !AssetPaths.isAppOrigin(uri.getScheme(), uri.getHost());
+            if (AssetPaths.isAppOrigin(uri.getScheme(), uri.getHost())) return false;
+            // ドキュメント内のリンクはユーザーが押したときだけ外部ブラウザで開く
+            String scheme = uri.getScheme();
+            if (request.hasGesture() && ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme))) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (ActivityNotFoundException ignored) {
+                    // ブラウザが無い端末では何もしない
+                }
+            }
+            return true;
         }
 
         @Override

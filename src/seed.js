@@ -157,6 +157,34 @@ function seedVariety(db) {
       { kind: 'memo', note: '週末やりたいこと\n・作り置き\n・部屋の掃除\n・積読を1冊消化' },
     ],
     ['weekend', { title: '布団を干す', important: 1, myDay: day(0) }],
+    // A Markdown document with every block type the editor renders.
+    [
+      'seed-work',
+      {
+        kind: 'doc',
+        title: '定例ミーティングの議事録',
+        note: [
+          '## 決定事項',
+          '- リリースは来週水曜',
+          '- **検証環境**は月曜に更新する',
+          '',
+          '## TODO',
+          '- [x] アジェンダを共有',
+          '- [ ] 議事録を全員に送る',
+          '',
+          '> 次回は 30 分に短縮する',
+          '',
+          '| 担当 | 内容 |',
+          '| --- | --- |',
+          '| 佐藤 | API |',
+          '| 鈴木 | 画面 |',
+          '',
+          '```sh',
+          'npm test',
+          '```',
+        ].join('\n'),
+      },
+    ],
   ];
   db.exec('BEGIN IMMEDIATE');
   try {

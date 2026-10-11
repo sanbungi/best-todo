@@ -4,7 +4,7 @@
 
 | Method         | Path               | 内容                                               |
 | -------------- | ------------------ | -------------------------------------------------- |
-| GET            | /api/health        | ヘルスチェック                                     |
+| GET            | /api/health        | ヘルスチェック。`features` に対応機能（`doc`）     |
 | POST           | /api/auth/login    | `{username,password}` → `{token,username}`         |
 | POST           | /api/auth/logout   | 現在のセッション失効                               |
 | GET / POST     | /api/lists         | リスト取得 / 作成（name）                          |
@@ -14,6 +14,8 @@
 | PATCH / DELETE | /api/tasks/:id     | 更新 / 削除                                        |
 | POST           | /api/import        | `{items}`（1〜10000件）を一括追加。CSVインポート用 |
 
-- 作成は `listId` と `kind`（省略時task）。taskは `title`、memoは `note`、tableは `cells`（1〜20列）が必要です。
+- 作成は `listId` と `kind`（省略時task）。taskとdocは `title`、memoは `note`、tableは `cells`（1〜20列）が必要です。
+- docはMarkdownドキュメントです。`note` が本文（最大200000文字、前後の空白や改行もそのまま保存）です。
+- docを取得するには `GET /api/tasks?include=doc`（並べ替えも `POST /api/tasks/reorder?include=doc`）を指定します。指定しないとdocは返りません。docを知らない旧バージョンのアプリが、ドキュメントを含むサーバーに接続しても壊れないようにするためです。
 - 更新は `title`, `listId`, `completed`, `important`, `myDay`, `dueDate`, `note`, `steps`, `cells`。日付は `YYYY-MM-DD` または空文字。メモ・表の完了操作は不可。
 - エラーは `{error: "メッセージ"}`。

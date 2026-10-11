@@ -20,6 +20,7 @@ test('shared frontend serves source files with security headers and rejects priv
     'task-utils.js',
     'reorder.js',
     'i18n.js',
+    'markdown.js',
   ]) {
     const response = await fetch(`${origin}/${name}`);
     assert.equal(response.status, 200);

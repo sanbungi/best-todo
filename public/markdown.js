@@ -1,0 +1,123 @@
+import { escapeHtml as esc } from './task-utils.js';
+
+// Live preview, Obsidian style: every line is rendered from its own raw text, and the
+// Markdown syntax stays in the DOM wrapped in .md-mark spans. CSS hides the marks on lines
+// the caret is not on, so the editor's text content is always exactly the Markdown source.
+const fence = /^\s*```/;
+const listMarker = /^(\s*)([-*+] \[[ xX]\] |[-*+] |(\d+)[.)] |> )/;
+
+const mark = (text, cls = '') => `<span class="md-mark${cls ? ' ' + cls : ''}">${esc(text)}</span>`;
+const safeUrl = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '');
+
+const inlinePattern =
+  /(`+)([^`]+?)\1|\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__|~~(?=\S)(.+?)~~|(?<![*\w])\*(?=[^\s*])(.+?)\*|(?<![_\w])_(?=[^\s_])(.+?)_(?!\w)|\[([^\]]+)\]\(([^)\s]+)\)/g;
+
+export function inline(text) {
+  let html = '';
+  let last = 0;
+  for (const m of text.matchAll(inlinePattern)) {
+    html += esc(text.slice(last, m.index));
+    last = m.index + m[0].length;
+    const [whole, ticks, code, bold, bold2, strike, em, em2, label, url] = m;
+    if (ticks) html += `${mark(ticks)}<code>${esc(code)}</code>${mark(ticks)}`;
+    else if (bold || bold2)
+      html += `${mark(whole.slice(0, 2))}<strong>${inline(bold || bold2)}</strong>${mark(whole.slice(0, 2))}`;
+    else if (strike) html += `${mark('~~')}<del>${inline(strike)}</del>${mark('~~')}`;
+    else if (em || em2) html += `${mark(whole[0])}<em>${inline(em || em2)}</em>${mark(whole[0])}`;
+    else {
+      const href = safeUrl(url);
+      html += href
+        ? `${mark('[')}<span class="md-link" data-href="${esc(href)}">${inline(label)}</span>${mark(`](${url})`)}`
+        : esc(whole);
+    }
+  }
+  return html + esc(text.slice(last));
+}
+
+function tableRow(line) {
+  return line
+    .split(/(\|)/)
+    .map((part) => (part === '|' ? mark('|', 'md-pipe') : inline(part)))
+    .join('');
+}
+
+// Returns { cls, html } for every line. Code fences need context, so lines go in together.
+export function renderLines(text) {
+  let inCode = false;
+  return String(text)
+    .split('\n')
+    .map((line) => {
+      if (fence.test(line)) {
+        inCode = !inCode;
+        return { cls: 'md-fence', html: esc(line) || '<br>' };
+      }
+      if (inCode) return { cls: 'md-codeline', html: esc(line) || '<br>' };
+      if (!line) return { cls: 'md-empty', html: '<br>' };
+      const heading = line.match(/^(#{1,6}) /);
+      if (heading)
+        return {
+          cls: 'md-h' + Math.min(heading[1].length, 3),
+          html: mark(heading[0]) + inline(line.slice(heading[0].length)),
+        };
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) return { cls: 'md-hr', html: mark(line) };
+      if (/^\s*\|/.test(line)) return { cls: 'md-tableline', html: tableRow(line) };
+      const list = line.match(listMarker);
+      if (list) {
+        const [whole, indent, marker, number] = list;
+        const rest = inline(line.slice(whole.length));
+        const pad = indent ? `<span class="md-indent">${esc(indent)}</span>` : '';
+        if (marker.startsWith('>')) return { cls: 'md-quote', html: pad + mark(marker) + rest };
+        if (number)
+          return {
+            cls: 'md-number',
+            html: pad + `<span class="md-num">${esc(marker)}</span>` + rest,
+          };
+        if (marker.includes('[')) {
+          const done = /\[[xX]\]/.test(marker);
+          return {
+            cls: 'md-todo' + (done ? ' done' : ''),
+            html:
+              pad +
+              mark(marker, 'md-todo-mark') +
+              `<input type="checkbox" class="md-check" contenteditable="false" tabindex="-1" ${done ? 'checked' : ''}>` +
+              rest,
+          };
+        }
+        return { cls: 'md-bullet', html: pad + mark(marker, 'md-bullet-mark') + rest };
+      }
+      return { cls: 'md-text', html: inline(line) };
+    });
+}
+
+// The list or quote marker Enter carries over to the next line ('' when there is none).
+export function linePrefix(line) {
+  const m = line.match(listMarker);
+  if (!m) return '';
+  if (m[3]) return m[1] + (Number(m[3]) + 1) + m[2].slice(m[3].length);
+  return m[1] + m[2].replace(/\[[xX]\]/, '[ ]');
+}
+export const lineMarker = (line) => line.match(listMarker)?.[0] ?? '';
+
+// A one-line preview for list rows: the first line with content, without Markdown syntax.
+export function excerpt(text, max = 140) {
+  let inCode = false;
+  let found = '';
+  for (const line of String(text).split('\n')) {
+    if (fence.test(line)) inCode = !inCode;
+    if (
+      inCode ||
+      fence.test(line) ||
+      /^\s*\|/.test(line) ||
+      /^\s*([-*_])(\s*\1){2,}\s*$/.test(line)
+    )
+      continue;
+    found = line
+      .replace(/^#{1,6} /, '')
+      .replace(listMarker, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/[*_~`]/g, '')
+      .trim();
+    if (found) break;
+  }
+  return found.length > max ? found.slice(0, max) + '…' : found;
+}

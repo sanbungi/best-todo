@@ -4,10 +4,14 @@ function invalid(key) {
   throw apiError(400, key);
 }
 
+export const entryKinds = ['task', 'memo', 'table', 'doc'];
 export function entryKind(value = 'task') {
-  if (!['task', 'memo', 'table'].includes(value)) invalid('invalidKind');
+  if (!entryKinds.includes(value)) invalid('invalidKind');
   return value;
 }
+
+// Markdown documents hold far more text than a task note or memo.
+export const noteLimit = (kind) => (kind === 'doc' ? 200000 : 10000);
 
 export function entryCells(value, kind) {
   if (!Array.isArray(value) || value.length > 20 || (kind === 'table' && value.length < 1))

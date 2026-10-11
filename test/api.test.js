@@ -128,6 +128,22 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     await req('/tasks/' + table.id, 'PATCH', { cells: [] }, 400);
     await req('/tasks/' + table.id, 'PATCH', { completed: true }, 400);
     await req('/tasks', 'POST', { kind: 'memo', listId: l.id, note: '' }, 400);
+    // Documents: named on creation, body kept exactly as typed, longer limit than notes.
+    assert.deepEqual((await (await fetch(base + '/api/health')).json()).features, ['doc']);
+    await req('/tasks', 'POST', { kind: 'doc', listId: l.id, title: ' ' }, 400);
+    const doc = await req('/tasks', 'POST', { kind: 'doc', listId: l.id, title: '議事録' }, 201);
+    assert.equal(doc.note, '');
+    const body = '  - 字下げ\n\n# 見出し\n' + 'あ'.repeat(20000) + '\n';
+    assert.equal((await req('/tasks/' + doc.id, 'PATCH', { note: body })).note, body);
+    await req('/tasks/' + doc.id, 'PATCH', { note: 'あ'.repeat(200001) }, 400);
+    await req('/tasks/' + doc.id, 'PATCH', { completed: true }, 400);
+    // Clients from before documents only see them when they opt in with ?include=doc.
+    assert.equal(
+      (await req('/tasks')).some((x) => x.id === doc.id),
+      false,
+    );
+    assert.equal((await req('/tasks?include=doc')).find((x) => x.id === doc.id).note, body);
+    await req('/tasks/' + doc.id, 'DELETE');
     await req('/tasks', 'POST', { kind: 'table', listId: l.id, cells: ['', ''] }, 400);
     const updated = await req('/tasks/' + t.id, 'PATCH', {
       completed: true,
