@@ -26,6 +26,19 @@ test(
       await page.getByRole('button', { name: /^(ログイン|Sign in)$/ }).waitFor();
       assert.equal(new URL(page.url()).origin, 'http://127.0.0.1:17880');
       assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+      // The preload exposes only version info and the manual update check.
+      assert.deepEqual(await page.evaluate(() => Object.keys(window.bestTodoDesktop).sort()), [
+        'checkForUpdates',
+        'info',
+      ]);
+      const info = await page.evaluate(() => window.bestTodoDesktop.info());
+      assert.match(info.version, /^\d+\.\d+\.\d+/);
+      if (!executablePath || process.env.BEST_TODO_DISABLE_UPDATES) {
+        assert.equal(info.updates, false);
+        assert.deepEqual(await page.evaluate(() => window.bestTodoDesktop.checkForUpdates()), {
+          status: 'unsupported',
+        });
+      }
       const preferences = await desktop.evaluate(({ BrowserWindow }) => {
         const prefs = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
         return {

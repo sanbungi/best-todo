@@ -1,10 +1,14 @@
-import { app, BrowserWindow, dialog, Menu, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
+import updater from 'electron-updater';
 import { watch } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createFrontendServer } from '../src/frontend-server.js';
 
 // A stable origin keeps browser storage and the backend CORS allowlist predictable.
 const origin = 'http://127.0.0.1:17880';
 const development = !app.isPackaged && process.argv.includes('--dev');
+const releasesUrl = 'https://github.com/sanbungi/best-todo/releases';
+const updateInterval = 24 * 60 * 60 * 1000;
 // Native menus and dialogs follow the OS language; the page has its own language setting.
 const nativeText = {
   ja: {
@@ -15,6 +19,14 @@ const nativeText = {
     reload: '再読み込み',
     startFailed: 'Best ToDoを起動できません',
     portInUse: 'ポート17880が使用されています。使用中のアプリを終了して再起動してください。',
+    updateReady: 'Best ToDo {version} の準備ができました。',
+    updateReadyDetail: '今すぐ再起動して更新するか、次回の終了時に更新します。',
+    restartNow: '再起動して更新',
+    updateAvailable: 'Best ToDo {version} が公開されています。',
+    updateAvailableDetail:
+      'このパッケージは自動更新に対応していません。ダウンロードページから更新してください。',
+    openDownloadPage: 'ダウンロードページを開く',
+    later: '後で',
   },
   en: {
     file: 'File',
@@ -24,12 +36,21 @@ const nativeText = {
     reload: 'Reload',
     startFailed: 'Best ToDo could not start',
     portInUse: 'Port 17880 is in use. Quit the app using it and start Best ToDo again.',
+    updateReady: 'Best ToDo {version} is ready to install.',
+    updateReadyDetail: 'Restart now to update, or it will be installed the next time you quit.',
+    restartNow: 'Restart and update',
+    updateAvailable: 'Best ToDo {version} is available.',
+    updateAvailableDetail:
+      'This package cannot update itself. Download the new version from the release page.',
+    openDownloadPage: 'Open download page',
+    later: 'Later',
   },
 };
 let server;
 let window;
 let watcher;
 let reloadTimer;
+let updateTimer;
 
 function createWindow() {
   window = new BrowserWindow({
@@ -46,6 +67,7 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       webSecurity: true,
+      preload: fileURLToPath(new URL('preload.cjs', import.meta.url)),
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -60,6 +82,82 @@ function createWindow() {
   return window.loadURL(origin);
 }
 
+// Only the NSIS installer and AppImage can replace themselves; other packages (.deb) just announce new releases.
+const canInstall = process.platform === 'win32' || Boolean(process.env.APPIMAGE);
+const updatesEnabled = app.isPackaged && !process.env.BEST_TODO_DISABLE_UPDATES;
+let downloadedVersion = null;
+// Automatic checks prompt once per version; a manual check clears this so it prompts again.
+let promptedVersion = null;
+let prompting = false;
+
+async function prompt(version, message, detail, buttons) {
+  if (prompting || promptedVersion === version) return false;
+  prompting = true;
+  promptedVersion = version;
+  try {
+    const options = { type: 'info', buttons, defaultId: 0, cancelId: 1, message, detail };
+    const { response } = await (window
+      ? dialog.showMessageBox(window, options)
+      : dialog.showMessageBox(options));
+    return response === 0;
+  } finally {
+    prompting = false;
+  }
+}
+
+async function offerRestart(text, version) {
+  const restart = await prompt(
+    version,
+    text.updateReady.replace('{version}', version),
+    text.updateReadyDetail,
+    [text.restartNow, text.later],
+  );
+  if (restart) updater.autoUpdater.quitAndInstall();
+}
+
+function setupUpdates(text) {
+  const { autoUpdater } = updater;
+  autoUpdater.autoDownload = canInstall;
+  autoUpdater.on('update-available', async ({ version }) => {
+    if (canInstall) return;
+    const open = await prompt(
+      version,
+      text.updateAvailable.replace('{version}', version),
+      text.updateAvailableDetail,
+      [text.openDownloadPage, text.later],
+    );
+    if (open) shell.openExternal(`${releasesUrl}/tag/v${version}`);
+  });
+  autoUpdater.on('update-downloaded', ({ version }) => {
+    downloadedVersion = version;
+    offerRestart(text, version);
+  });
+  // Offline or unreachable GitHub must never get in the way of using the app.
+  autoUpdater.on('error', (error) => console.error('Update check failed:', error.message));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  updateTimer = setInterval(check, updateInterval);
+}
+
+// Backs the "check for updates" button in the page's settings; the result drives its message.
+async function checkForUpdatesManually(text) {
+  if (!updatesEnabled) return { status: 'unsupported' };
+  promptedVersion = null;
+  if (downloadedVersion) {
+    offerRestart(text, downloadedVersion);
+    return { status: 'downloaded', version: downloadedVersion };
+  }
+  try {
+    const result = await updater.autoUpdater.checkForUpdates();
+    if (!result?.isUpdateAvailable) return { status: 'latest', version: app.getVersion() };
+    const { version } = result.updateInfo;
+    return { status: canInstall ? 'downloading' : 'available', version };
+  } catch (error) {
+    console.error('Update check failed:', error.message);
+    return { status: 'error' };
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -72,6 +170,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit());
   app.on('will-quit', () => {
     clearTimeout(reloadTimer);
+    clearInterval(updateTimer);
     watcher?.close();
     server?.close();
     server?.closeAllConnections();
@@ -113,12 +212,21 @@ if (!app.requestSingleInstanceLock()) {
           },
         ]),
       );
+      // Only our own page may ask; the handlers expose nothing beyond the version and update status.
+      const fromApp = (event) => new URL(event.senderFrame?.url ?? 'about:blank').origin === origin;
+      ipcMain.handle('desktop:info', (event) =>
+        fromApp(event) ? { version: app.getVersion(), updates: updatesEnabled } : null,
+      );
+      ipcMain.handle('desktop:check-updates', (event) =>
+        fromApp(event) ? checkForUpdatesManually(text) : { status: 'unsupported' },
+      );
       server = createFrontendServer();
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(17880, '127.0.0.1', resolve);
       });
       await createWindow();
+      if (updatesEnabled) setupUpdates(text);
       if (development) {
         watcher = watch(new URL('../public/', import.meta.url), { recursive: true }, () => {
           clearTimeout(reloadTimer);

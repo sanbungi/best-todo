@@ -17,12 +17,16 @@ jobs:
         include:
           - os: windows-latest
             target: --win
-            files: dist/*.exe
+            files: |
+              dist/*.exe
+              dist/*.exe.blockmap
+              dist/latest.yml
           - os: ubuntu-latest
             target: --linux
             files: |
               dist/*.AppImage
               dist/*.deb
+              dist/latest-linux.yml
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +46,8 @@ jobs:
         run: xvfb-run -a npm run test:desktop
         env:
           DESKTOP_EXECUTABLE: ${{ github.workspace }}/dist/linux-unpacked/best-todo
+          # 公開済みリリースを取りに行かず、テスト対象のビルドだけを検証する
+          BEST_TODO_DISABLE_UPDATES: '1'
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ runner.os }}

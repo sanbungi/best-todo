@@ -42,6 +42,9 @@ const state = {
   saving: false,
   sessionSettings: null,
   loadingSessionSettings: false,
+  // Set only inside the desktop app, whose preload exposes window.bestTodoDesktop.
+  desktop: null,
+  checkingUpdates: false,
 };
 const authStorageKey = 'backendLogin';
 function savedLogin() {
@@ -473,6 +476,14 @@ function detail(t) {
       : '';
   return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea></form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
 }
+const updateMessages = {
+  latest: 'upToDate',
+  downloading: 'updateDownloading',
+  downloaded: 'updateDownloaded',
+  available: 'updatePublished',
+  unsupported: 'updatesUnavailable',
+  error: 'updateFailed',
+};
 const panel = (title, description, body) =>
   `<section class="server-panel"><div class="panel-head"><h2>${title}</h2><p>${description}</p></div>${body}</section>`;
 function serverSettings() {
@@ -506,7 +517,14 @@ function serverSettings() {
     tr('displayDescription'),
     languagePicker('settings-language'),
   );
-  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${connection}${sessions}${data}</div></main>`;
+  const desktop = state.desktop
+    ? panel(
+        tr('desktopApp'),
+        state.desktop.updates ? tr('desktopAppDescription') : tr('updatesUnavailable'),
+        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.desktop.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.desktop.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
+      )
+    : '';
+  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${desktop}${connection}${sessions}${data}</div></main>`;
 }
 let renderedDay = today();
 setInterval(() => {
@@ -930,6 +948,19 @@ function bind() {
       render();
     };
     $('[data-change-server]').onclick = () => showLogin();
+    if ($('[data-check-updates]'))
+      $('[data-check-updates]').onclick = () =>
+        run(async () => {
+          state.checkingUpdates = true;
+          render();
+          try {
+            const { status, version } = await window.bestTodoDesktop.checkForUpdates();
+            toast(tr(updateMessages[status] ?? 'updateFailed', { version }));
+          } finally {
+            state.checkingUpdates = false;
+            if (state.view === 'server') render();
+          }
+        });
     $('#settings-language').onchange = (event) => {
       setLanguage(event.target.value);
       render();
@@ -1204,6 +1235,13 @@ document.addEventListener('pointerdown', (e) => {
   }
 });
 $('#app').innerHTML = `<div class="loading">${tr('loading')}</div>`;
+window.bestTodoDesktop
+  ?.info()
+  .then((info) => {
+    state.desktop = info;
+    if (state.view === 'server') render();
+  })
+  .catch(() => {});
 if (token && backend) {
   refresh().catch((error) => {
     showLogin();
