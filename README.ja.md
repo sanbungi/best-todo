@@ -5,7 +5,7 @@
 # ✓ Best ToDo
 
 **タスク・メモ・表・ドキュメントを、ひとつのリストに。**<br>
-セルフホストできる、日本語の単一ユーザー向けTo Doアプリ。
+セルフホストできる、単一ユーザー向けのTo Doアプリ（日本語・英語対応）。
 
 [![CI](https://github.com/sanbungi/best-todo/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbungi/best-todo/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sanbungi/best-todo?include_prereleases&sort=semver)](https://github.com/sanbungi/best-todo/releases)

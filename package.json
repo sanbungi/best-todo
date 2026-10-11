@@ -2,7 +2,7 @@
   "name": "best-todo",
   "version": "1.0.0",
   "private": true,
-  "description": "日本語のTo Doデスクトップクライアント",
+  "description": "Best ToDo のデスクトップクライアント",
   "author": "Best ToDo contributors",
   "license": "MIT",
   "main": "electron/main.js",
