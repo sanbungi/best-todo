@@ -1,70 +1,84 @@
 <div align="center">
 
+**English** | [日本語](README.ja.md)
+
 # ✓ Best ToDo
 
-**タスク・メモ・表・ドキュメントを、ひとつのリストに。**<br>
-セルフホストできる、日本語の単一ユーザー向けTo Doアプリ。
+**Tasks, memos, tables and documents — all in one list.**<br>
+A self-hostable, single-user to-do app with an English and Japanese UI.
 
 [![CI](https://github.com/sanbungi/best-todo/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbungi/best-todo/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sanbungi/best-todo?include_prereleases&sort=semver)](https://github.com/sanbungi/best-todo/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platform-Web%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-5865f2)
 
-<img src="docs/assets/demo.gif" alt="Best ToDo のデモ：タスク登録、メモ・表の追加、Markdownドキュメントの執筆、検索" width="860">
+<img src="docs/assets/demo.gif" alt="Best ToDo demo: adding tasks, memos and tables, writing a Markdown document, and searching" width="860">
 
-<sub>21秒ダイジェスト · ▶ <a href="docs/assets/demo.mp4">字幕付きのフルデモ（約95秒）を見る</a></sub>
+<sub>21-second digest · ▶ <a href="docs/assets/demo.mp4">Watch the full demo with captions (about 95 seconds, Japanese)</a></sub>
 
 </div>
 
-## ✨ 機能
+## ✨ Features
 
-- **4種類の項目を同じリストに** — タスク・メモ・表・ドキュメントを混在させて管理
-- **Markdownドキュメント** — タスクのメモをワンクリックでドキュメント化。Obsidianのようなライブプレビューで書けて、タスクと同じく完了できる
-- **タスクを具体化** — ステップ、期限、詳細メモ、重要、今日の予定
-- **すばやい入力** — `Enter` でタスク登録、メモも `Enter` で保存(`Shift + Enter` で改行)
-- **検索と並べ替え** — 全リスト横断の検索、期限順の並び替え、ドラッグで手動並べ替え
-- **CSV インポート / エクスポート** — データをいつでも持ち出せる
-- **どこからでも同じデータ** — Web・Windows・Linux・Androidで同じサーバーに接続
-- **軽量なセルフホスト** — Node.js + SQLiteだけで動作。外部DB不要、Dockerイメージあり
+Mix four kinds of items — tasks, memos, tables and documents — in a single list.
 
-<img src="docs/assets/screenshot.png" alt="Best ToDo の画面" width="860">
+**📝 Write**
 
-## 📥 入手
+- **Tasks** — steps, due dates, detailed notes, importance, and today's plan
+- **Documents** — Markdown with an Obsidian-like live preview. Create one from a task's notes in one click, and complete it just like a task
+- **Fast input** — `Enter` to add or save (`Shift + Enter` for a new line in memos)
 
-| プラットフォーム | 入手方法                                                                     |
-| ---------------- | ---------------------------------------------------------------------------- |
-| Web              | 自分のサーバーにデプロイ（[セルフホスト](docs/self-hosting.md)）             |
-| Windows          | [Releases](https://github.com/sanbungi/best-todo/releases) のインストーラー  |
-| Linux            | [Releases](https://github.com/sanbungi/best-todo/releases) の AppImage / deb |
-| Android          | [Releases](https://github.com/sanbungi/best-todo/releases) の APK            |
+**🔍 Find and organize**
 
-どのクライアントも、ログイン画面で自分のサーバーのURLを指定して接続します。
+- Search across all lists
+- Sort by due date, or reorder by drag and drop
 
-## 🚀 クイックスタート
+**🏠 On your own server**
 
-Node.js 22.13以降で、手元ですぐに試せます。
+- **Same data everywhere** — connect to the same server from Web, Windows, Linux and Android
+- **Lightweight** — runs on just Node.js + SQLite. No external database, Docker image available
+- **Your data stays portable** — CSV import / export
+
+<img src="docs/assets/screenshot.png" alt="Best ToDo screenshot" width="860">
+
+## 📥 Download
+
+| Platform | How to get it                                                                  |
+| -------- | ------------------------------------------------------------------------------ |
+| Web      | Deploy to your own server ([self-hosting](docs/self-hosting.md))               |
+| Windows  | Installer from [Releases](https://github.com/sanbungi/best-todo/releases)      |
+| Linux    | AppImage / deb from [Releases](https://github.com/sanbungi/best-todo/releases) |
+| Android  | APK from [Releases](https://github.com/sanbungi/best-todo/releases)            |
+
+Every client connects by entering your server's URL on the login screen.
+
+## 🚀 Quick start
+
+Try it locally with Node.js 22.13 or later.
 
 ```sh
 git clone https://github.com/sanbungi/best-todo.git && cd best-todo
 npm ci
-cp .env.example .env   # ユーザー名・パスワードを変更
-npm run dev            # バックエンド（別ターミナルで npm run dev:frontend）
+cp .env.example .env   # change the username and password
+npm run dev            # backend (run npm run dev:frontend in another terminal)
 ```
 
-http://127.0.0.1:8080 を開き、Backend URLに `http://127.0.0.1:3000` と `.env` の認証情報を入力します。
+Open http://127.0.0.1:8080 and enter `http://127.0.0.1:3000` as the Backend URL, along with the credentials from `.env`.
 
-本番運用は[セルフホストガイド](docs/self-hosting.md)を参照してください。
+For production, see the [self-hosting guide](docs/self-hosting.md).
 
-## 📚 ドキュメント
+## 📚 Documentation
 
-- [セルフホスト](docs/self-hosting.md) — Docker / CapRover、環境変数、CORS、バックアップ
-- [開発ガイド](docs/development.md) — ローカル開発、テスト、デスクトップ / Android のビルド、リリース
-- [REST API](docs/api.md) — エンドポイント一覧
+The guides below are written in Japanese.
 
-## 🤝 コントリビュート
+- [Self-hosting](docs/self-hosting.md) — Docker / CapRover, environment variables, CORS, backups
+- [Development guide](docs/development.md) — local development, tests, desktop / Android builds, releases
+- [REST API](docs/api.md) — endpoint reference
 
-Issue・Pull Requestを歓迎します。始め方は[開発ガイド](docs/development.md#コントリビュート)を参照してください。
+## 🤝 Contributing
 
-## 📄 ライセンス
+Issues and pull requests are welcome. See the [development guide](docs/development.md#コントリビュート) to get started.
+
+## 📄 License
 
 [MIT](LICENSE)
