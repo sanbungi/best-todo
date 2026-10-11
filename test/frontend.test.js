@@ -41,5 +41,9 @@ test('shared frontend serves source files with security headers and rejects priv
     assert.equal((await fetch(`${origin}/${name}`)).status, 404);
   }
   assert.equal((await fetch(origin, { method: 'POST' })).status, 404);
+  // A source checkout has no generated build-info.json, so the server describes the build.
+  const build = await (await fetch(`${origin}/build-info.json`)).json();
+  assert.match(build.version, /\S/);
+  assert.match(build.commit, /^[0-9a-f]{40}$/);
   assert.equal(await (await fetch(origin, { method: 'HEAD' })).text(), '');
 });

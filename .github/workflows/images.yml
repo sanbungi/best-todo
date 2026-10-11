@@ -18,11 +18,16 @@ jobs:
         service: [backend, frontend]
     steps:
       - uses: actions/checkout@v7
+        with:
+          # git describe に必要なタグと履歴
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@v4
       - name: Image name
         id: image
         shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+          echo "version=$(git describe --tags --always | sed -E 's/^v//; s/-([0-9]+)-g[0-9a-f]+$/+\1/')" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -45,3 +50,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          # 設定画面に出すビルド情報（ビルドコンテキストに .git は含めない）
+          build-args: |
+            BUILD_VERSION=${{ steps.image.outputs.version }}
+            BUILD_COMMIT=${{ github.sha }}

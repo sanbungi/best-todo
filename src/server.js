@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { entryKind, entryCells, noteLimit } from './entry-validation.js';
 import { apiError, describe, requestLanguage, serverError } from './messages.js';
+import { buildInfo } from './build-info.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -67,6 +68,7 @@ if (process.env.SEED_DATA === 'true' && !demoMode) {
   seed(db);
 }
 const nextDemoResetAt = demoMode ? startDemo(db) : null;
+const build = buildInfo();
 const allowedOrigins = (process.env.CORS_ORIGINS || '')
   .split(',')
   .map((v) => v.trim())
@@ -172,7 +174,7 @@ export const server = http.createServer(async (req, res) => {
         return res.end();
       }
       if (p === '/api/health' && method === 'GET')
-        return send(200, { status: 'ok', features: ['doc'] });
+        return send(200, { status: 'ok', features: ['doc'], ...build });
       if (p === '/api/demo' && method === 'GET') {
         if (!demoMode) fail(404, 'apiNotFound');
         return send(200, { ...demoCredentials, nextResetAt: nextDemoResetAt() });

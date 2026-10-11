@@ -50,6 +50,9 @@ const state = {
   // Version info from the desktop or Android app shell; null in a plain browser.
   appInfo: null,
   checkingUpdates: false,
+  // This client's build ({version, commit}, or null when unknown); undefined while loading.
+  clientBuild: undefined,
+  checkedServerInfo: false,
 };
 const authStorageKey = 'backendLogin';
 function savedLogin() {
@@ -86,20 +89,26 @@ async function fetchDemo(origin) {
     return null;
   }
 }
-// Servers older than documents report no features; the doc tab stays hidden for them.
-let serverFeatures = null;
-async function fetchFeatures(origin) {
+// /api/health reports the server's build and features. Servers older than documents report
+// neither, and the doc tab stays hidden for them.
+let serverInfo = null;
+async function fetchServerInfo(origin) {
   try {
     const r = await fetch(new URL('/api/health', origin), {
       credentials: 'omit',
       redirect: 'error',
     });
-    return r.ok ? ((await r.json()).features ?? []) : [];
+    return r.ok ? await r.json() : {};
   } catch {
-    return [];
+    return {};
   }
 }
-const modeAvailable = (mode) => mode !== 'doc' || !!serverFeatures?.includes('doc');
+const serverSupports = (feature) => !!serverInfo?.features?.includes(feature);
+const modeAvailable = (mode) => mode !== 'doc' || serverSupports('doc');
+// Written at packaging time (src/write-build-info.js); a source checkout gets it from git.
+const clientBuild = fetch('build-info.json', { cache: 'no-store' })
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null);
 // The server hides documents from clients that do not ask for them, since older ones crash on them.
 const tasksPath = '/tasks?include=doc';
 function scheduleDemoReset() {
@@ -190,7 +199,7 @@ function showLogin() {
   state.drafts = { task: '', memo: '', cells: ['', ''], doc: '' };
   state.doc = null;
   state.docDraft = null;
-  serverFeatures = null;
+  serverInfo = null;
   state.sessionSettings = null;
   demo = null;
   demoChecked = false;
@@ -309,7 +318,7 @@ async function refresh() {
     demo = await fetchDemo(backend);
     scheduleDemoReset();
   }
-  serverFeatures ??= await fetchFeatures(backend);
+  serverInfo ??= await fetchServerInfo(backend);
   if (!modeAvailable(state.mode)) state.mode = 'task';
   [state.lists, state.tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
   state.tasks = withoutPendingDelete(state.tasks);
@@ -1075,6 +1084,15 @@ function serverSettings() {
     tr('displayDescription'),
     languagePicker('settings-language'),
   );
+  const build = (info) =>
+    info?.version
+      ? `<span title="${esc(info.commit || '')}">${esc(info.version)}${info.commit ? ` <code>${esc(info.commit.slice(0, 7))}</code>` : ''}</span>`
+      : esc(tr('versionUnknown'));
+  const versions = panel(
+    tr('versions'),
+    tr('versionsDescription'),
+    `<dl class="info-list"><div><dt>${tr('clientVersion')}</dt><dd data-client-version>${state.clientBuild === undefined ? tr('fetching') : build(state.clientBuild)}</dd></div><div><dt>${tr('serverVersion')}</dt><dd data-server-version>${serverInfo ? build(serverInfo) : tr('fetching')}</dd></div></dl>${serverInfo && !serverSupports('doc') ? `<p class="panel-warning" role="note">${tr('serverOutdated')}</p>` : ''}`,
+  );
   const appPanel = state.appInfo
     ? panel(
         tr('appPanel'),
@@ -1082,7 +1100,7 @@ function serverSettings() {
         `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
       )
     : '';
-  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${connection}${sessions}${data}</div></main>`;
+  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${versions}${connection}${sessions}${data}</div></main>`;
 }
 let renderedDay = today();
 setInterval(() => {
@@ -1423,6 +1441,7 @@ function bind() {
       (b.onclick = () => {
         closeDetail();
         leaveDoc();
+        if (b.dataset.view === 'server') state.checkedServerInfo = false;
         state.view = b.dataset.view;
         state.query = '';
         state.menu = false;
@@ -1465,6 +1484,14 @@ function bind() {
       $('#search')?.focus();
     };
   if (state.view === 'server') {
+    // Re-read the server's build on each visit: it may have been updated while the app was open.
+    if (!state.checkedServerInfo) {
+      state.checkedServerInfo = true;
+      run(async () => {
+        serverInfo = await fetchServerInfo(backend);
+        if (state.view === 'server') render();
+      });
+    }
     if (!state.sessionSettings && !state.loadingSessionSettings) {
       state.loadingSessionSettings = true;
       run(async () => {
@@ -1820,6 +1847,10 @@ document.addEventListener('pointerdown', (e) => {
   }
 });
 $('#app').innerHTML = `<div class="loading">${tr('loading')}</div>`;
+clientBuild.then((info) => {
+  state.clientBuild = info;
+  if (state.view === 'server' && token) render();
+});
 appShell
   ?.info()
   .then((info) => {
