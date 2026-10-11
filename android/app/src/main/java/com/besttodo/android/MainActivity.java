@@ -4,8 +4,12 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebResourceRequest;
@@ -13,12 +17,16 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    // public/style.css の :root background と揃える
+    private static final int APP_BACKGROUND = Color.parseColor("#1c1c1c");
+
     private WebView webView;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -42,7 +50,23 @@ public class MainActivity extends Activity {
         }
 
         webView.setWebViewClient(new LocalAssetWebViewClient());
-        setContentView(webView);
+        webView.setBackgroundColor(APP_BACKGROUND);
+
+        // targetSdk 35 以降は edge-to-edge が強制されるため、システムバーとキーボードの分だけ内側に寄せる
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(APP_BACKGROUND);
+        root.addView(webView);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                Insets insets = windowInsets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime());
+                view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(root);
         webView.loadUrl(AssetPaths.APP_ORIGIN + "/index.html");
     }
 
