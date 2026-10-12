@@ -2711,6 +2711,8 @@ main.doc-main {
   gap: 2px;
   min-width: 210px;
   padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid #3a3a3a;
   border-radius: 10px;
   background: #252525;

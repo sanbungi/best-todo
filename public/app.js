@@ -937,12 +937,17 @@ function openImageMenu(handle, pinned = true) {
     menu.style.left =
       Math.max(8, Math.min(rect.left + 8, innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.hidden = rect.bottom < view.top || rect.top > view.bottom;
-    // A choice list opens upward when it would run off the bottom of the window.
+    // A choice list opens downward if it fits, else toward the roomier side, and scrolls when
+    // even that is too short: the bar is fixed, so the page cannot scroll it into view.
     const drop = menu.querySelector('.im-drop');
-    drop?.classList.toggle(
-      'up',
-      top + h + drop.offsetHeight + 8 > innerHeight && top - view.top > drop.offsetHeight + 8,
-    );
+    if (!drop) return;
+    drop.style.maxHeight = '';
+    const below = innerHeight - (top + h) - 18;
+    const above = top - 18;
+    const up = drop.offsetHeight > below && above > below;
+    drop.classList.toggle('up', up);
+    if (drop.offsetHeight > (up ? above : below))
+      drop.style.maxHeight = (up ? above : below) + 'px';
   }
   const outside = (e) => {
     if (menu.contains(e.target) || handle.figure?.contains(e.target)) return;
