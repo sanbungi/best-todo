@@ -350,6 +350,28 @@ test(
       assert.match(withMedia[3], /^!\[photo\]\(\/api\/images\/[\w-]+\)$/);
       assert.deepEqual(withMedia.slice(4), ['http://127.0.0.1/', '以上']);
       await page.locator('[data-doc-status][data-state="saved"]').waitFor();
+      // Clicking an image opens its settings: crop to a ratio, then size it by height.
+      // (The 1px test image sits under its resize grip, so press it directly.)
+      await editor.locator('.md-figure img').dispatchEvent('mousedown');
+      const imageMenu = page.getByRole('toolbar', { name: '画像の設定' });
+      await imageMenu.getByRole('button', { name: /^比率/ }).click();
+      await imageMenu.getByRole('menuitemradio', { name: '1:1' }).click();
+      await imageMenu.getByRole('button', { name: /^基準/ }).click();
+      await imageMenu.getByRole('menuitemradio', { name: '高さ優先' }).click();
+      await imageMenu.getByRole('spinbutton', { name: '高さ (px)' }).fill('120');
+      await imageMenu.getByRole('spinbutton', { name: '高さ (px)' }).press('Enter');
+      await imageMenu.getByRole('button', { name: /^比率/ }).click();
+      await imageMenu.getByRole('button', { name: '上', exact: true }).click();
+      withMedia[3] = withMedia[3].replace('![photo]', '![photo|h120|1:1|top]');
+      assert.deepEqual(await sources(), withMedia);
+      const box = await editor.locator('.md-img').boundingBox();
+      assert.deepEqual([Math.round(box.width), Math.round(box.height)], [120, 120]);
+      // Escape closes the open choices first, then the toolbar.
+      await page.keyboard.press('Escape');
+      assert.equal(await imageMenu.getByRole('menu').count(), 0);
+      await page.keyboard.press('Escape');
+      assert.equal(await imageMenu.count(), 0);
+      await page.locator('[data-doc-status][data-state="saved"]').waitFor();
       await page.reload();
       await editor.locator('img.md-img[data-state="ready"]').waitFor();
       assert.deepEqual(await sources(), withMedia);

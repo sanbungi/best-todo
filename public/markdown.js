@@ -11,6 +11,34 @@ const safeUrl = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '');
 // Images are web images or ones uploaded to the backend (/api/images/<id>).
 const safeImage = (url) =>
   /^https?:\/\//i.test(url) || /^\/api\/images\/[\w-]+$/.test(url) ? url : '';
+// Size and crop ride in the alt text, Obsidian style: ![alt|400](src) sets the width,
+// |h300 the height, |400x300 both; |16:9 crops to a ratio and |top (etc.) picks what to keep.
+export const imagePositions = ['top', 'bottom', 'left', 'right', 'center'];
+export function parseImageAlt(raw) {
+  const [alt, ...tokens] = String(raw).split('|');
+  const spec = { alt, width: 0, height: 0, ratio: '', pos: '' };
+  for (const token of tokens) {
+    const t = token.trim();
+    let m;
+    if ((m = t.match(/^(\d{1,4})x(\d{1,4})$/))) [spec.width, spec.height] = [+m[1], +m[2]];
+    else if (/^\d{1,4}$/.test(t)) spec.width = +t;
+    else if ((m = t.match(/^h(\d{1,4})$/))) spec.height = +m[1];
+    else if ((m = t.match(/^(\d{1,3}(?:\.\d{1,2})?):(\d{1,3}(?:\.\d{1,2})?)$/)) && +m[1] && +m[2])
+      spec.ratio = t;
+    else if (imagePositions.includes(t)) spec.pos = t === 'center' ? '' : t;
+    // Anything else was part of the alt text after all.
+    else spec.alt += '|' + token;
+  }
+  return spec;
+}
+export function imageAlt({ alt = '', width, height, ratio, pos }) {
+  const size =
+    width && height ? `${width}x${height}` : width ? String(width) : height ? 'h' + height : '';
+  return [alt.replace(/[[\]]/g, ''), size, ratio, pos]
+    .filter((t, i) => i === 0 || t)
+    .join('|')
+    .replace(/^\|?$/, '');
+}
 // A line holding nothing but a URL is shown as a link card.
 const cardLine = /^\s*(https?:\/\/[^\s<>"]+)\s*$/i;
 
@@ -30,10 +58,20 @@ export function inline(text) {
     else if (strike) html += `${mark('~~')}<del>${inline(strike)}</del>${mark('~~')}`;
     else if (em || em2) html += `${mark(whole[0])}<em>${inline(em || em2)}</em>${mark(whole[0])}`;
     else if (src !== undefined) {
-      // The <img> has no text, so the line's text stays exactly its Markdown source.
+      // The figure has no text, so the line's text stays exactly its Markdown source.
       const image = safeImage(src);
+      const spec = parseImageAlt(alt);
+      const data = [
+        ['w', spec.width],
+        ['h', spec.height],
+        ['ratio', spec.ratio],
+        ['pos', spec.pos],
+      ]
+        .filter(([, v]) => v)
+        .map(([k, v]) => ` data-${k}="${esc(v)}"`)
+        .join('');
       html += image
-        ? `${mark(whole, 'md-image-src')}<img class="md-img" data-src="${esc(image)}" alt="${esc(alt)}" contenteditable="false" draggable="false">`
+        ? `${mark(whole, 'md-image-src')}<span class="md-figure md-widget" contenteditable="false" data-md="${esc(whole)}"><img class="md-img" data-src="${esc(image)}" alt="${esc(spec.alt)}"${data} draggable="false"><span class="md-resize" aria-hidden="true"></span></span>`
         : esc(whole);
     } else {
       const href = safeUrl(url);

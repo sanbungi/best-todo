@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inline, renderLines, linePrefix, lineMarker, excerpt } from '../public/markdown.js';
+import {
+  inline,
+  renderLines,
+  linePrefix,
+  lineMarker,
+  excerpt,
+  parseImageAlt,
+  imageAlt,
+} from '../public/markdown.js';
 
 // The live editor reads its text back from the DOM, so rendering must keep every character.
 const textOf = (html) =>
@@ -109,4 +117,23 @@ test('a URL alone on a line becomes a link card when cards are enabled', () => {
   );
   assert.equal(sentence.cls, 'md-text');
   assert.equal(renderLines(text)[0].cls, 'md-text');
+});
+
+test('image size and crop ride in the alt text and survive a round trip', () => {
+  const cases = {
+    '': { alt: '', width: 0, height: 0, ratio: '', pos: '' },
+    '猫|400': { alt: '猫', width: 400, height: 0, ratio: '', pos: '' },
+    '|h300|16:9|top': { alt: '', width: 0, height: 300, ratio: '16:9', pos: 'top' },
+    'a|400x300|center': { alt: 'a', width: 400, height: 300, ratio: '', pos: '' },
+    'a|b': { alt: 'a|b', width: 0, height: 0, ratio: '', pos: '' },
+  };
+  for (const [alt, spec] of Object.entries(cases)) {
+    assert.deepEqual(parseImageAlt(alt), spec, alt);
+    assert.deepEqual(parseImageAlt(imageAlt(spec)), spec, alt);
+  }
+  assert.equal(imageAlt({ alt: '', width: 500, ratio: '1:1', pos: 'left' }), '|500|1:1|left');
+  assert.equal(imageAlt({ alt: '', width: 0, height: 0 }), '');
+  const [line] = renderLines('![猫|400|16:9|top](/api/images/abc-1)');
+  assert.match(line.html, /alt="猫" data-w="400" data-ratio="16:9" data-pos="top"/);
+  assert.equal(textOf(line.html), '![猫|400|16:9|top](/api/images/abc-1)');
 });

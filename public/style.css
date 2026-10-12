@@ -2584,6 +2584,206 @@ main.doc-main {
   height: 60px;
   border: 1px dashed #555;
 }
+/* A figure wraps each image with its resize grip; clicking it opens the image panel. */
+.doc-editor .md-figure {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  cursor: pointer;
+}
+.doc-editor .md-figure .md-img {
+  margin: 6px 0;
+}
+.doc-editor .md-img.sized {
+  max-height: none;
+  object-fit: cover;
+}
+.doc-editor .md-figure.selected .md-img {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 2px;
+}
+.doc-editor .md-resize {
+  position: absolute;
+  right: -6px;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #1c1c1c;
+  border-radius: 50%;
+  background: var(--doc-accent);
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.doc-editor .md-figure:hover .md-resize,
+.doc-editor .md-figure.selected .md-resize,
+.doc-editor .md-figure.resizing .md-resize {
+  opacity: 1;
+}
+.image-menu {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #3a3a3a;
+  border-radius: 12px;
+  background: #252525;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+  color: var(--text);
+  font-size: 13px;
+}
+.image-menu .im-icon,
+.image-menu .im-caret {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.image-menu .im-icon circle {
+  fill: currentColor;
+  stroke: none;
+}
+.image-menu .im-caret {
+  width: 12px;
+  height: 12px;
+  color: #8a8a8a;
+}
+.image-menu .im-item {
+  position: relative;
+}
+.image-menu .im-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.image-menu .im-tool:hover,
+.image-menu .im-tool[aria-expanded='true'] {
+  background: #333;
+}
+.image-menu .im-tool-label {
+  min-width: 2.2em;
+  text-align: left;
+  white-space: nowrap;
+}
+.image-menu .im-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  border-left: 1px solid #3a3a3a;
+  color: #8a8a8a;
+}
+.image-menu .im-size input {
+  width: 72px;
+  min-height: 34px;
+  padding: 2px 10px;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  background: #1e1e1e;
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+}
+.image-menu .im-size input:focus {
+  border-color: var(--doc-accent);
+  outline: none;
+}
+.image-menu .im-drop {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: -6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  padding: 6px;
+  border: 1px solid #3a3a3a;
+  border-radius: 10px;
+  background: #252525;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+}
+.image-menu .im-drop.up {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+.image-menu .im-drop [role='menuitemradio'] {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.image-menu .im-drop [role='menuitemradio'] span:first-of-type {
+  flex: 1;
+}
+.image-menu .im-drop button:hover,
+.image-menu .im-drop button:focus-visible {
+  background: #333;
+  outline: none;
+}
+.image-menu .im-check {
+  color: var(--doc-accent);
+}
+.image-menu .im-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: #3a3a3a;
+}
+.image-menu .im-sub {
+  padding: 4px 14px 4px;
+  color: #8a8a8a;
+  font-size: 12px;
+}
+.image-menu .im-pos {
+  display: flex;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+.image-menu .im-pos button {
+  flex: 1;
+  min-height: 34px;
+  padding: 0 6px;
+  border: 1px solid #3a3a3a;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.image-menu .im-pos button[aria-pressed='true'] {
+  border-color: var(--doc-accent);
+  background: color-mix(in srgb, var(--doc-accent) 18%, #252525);
+}
+@media (max-width: 600px) {
+  .doc-editor .md-resize {
+    width: 24px;
+    height: 24px;
+    right: -8px;
+  }
+}
 /* Link cards: a URL alone on a line. */
 .doc-editor .md-card-url {
   font-size: 0.85em;

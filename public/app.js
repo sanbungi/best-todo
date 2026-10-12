@@ -9,7 +9,14 @@ import {
   formatDue,
 } from './task-utils.js';
 import { t as tr, languages, language, setLanguage, initLanguage, dateLocale } from './i18n.js';
-import { renderLines, linePrefix, lineMarker, excerpt } from './markdown.js';
+import {
+  renderLines,
+  linePrefix,
+  lineMarker,
+  excerpt,
+  parseImageAlt,
+  imageAlt,
+} from './markdown.js';
 const $ = (s) => document.querySelector(s);
 initLanguage();
 const sorts = { manual: 'sortManual', created: 'sortCreated', due: 'sortDue', title: 'sortTitle' };
@@ -726,8 +733,28 @@ function cardHtml(url, info) {
   if (!info) return `<span class="card-body"><span class="card-site">${site}</span></span>`;
   return `<span class="card-body"><span class="card-title">${esc(info.title || url)}</span>${info.description ? `<span class="card-desc">${esc(info.description)}</span>` : ''}<span class="card-site">${site}</span></span>${info.image ? `<img class="card-image" alt="" referrerpolicy="no-referrer" loading="lazy" src="${esc(info.image)}">` : ''}`;
 }
+const ratioValue = (ratio) => (ratio ? ratio.split(':').reduce((a, b) => a / b) : 0);
+// The size lives in data attributes: the page's CSP blocks inline style="" in markup.
+function sizeImage(img) {
+  const { w, h, ratio, pos } = img.dataset;
+  const r = ratioValue(ratio);
+  const s = img.style;
+  s.width = s.height = s.aspectRatio = '';
+  if (w && h) {
+    s.width = w + 'px';
+    s.aspectRatio = `${w} / ${h}`;
+  } else if (r) {
+    s.aspectRatio = String(r);
+    // Height first still sets a width, so a narrow screen shrinks it without breaking the ratio.
+    if (w || h) s.width = (w || h * r) + 'px';
+  } else if (w) s.width = w + 'px';
+  else if (h) s.height = h + 'px';
+  s.objectPosition = pos || 'center';
+  img.classList.toggle('sized', !!(w || h || r));
+}
 function hydrateMedia(root) {
   root.querySelectorAll('img.md-img:not([data-state])').forEach((img) => {
+    sizeImage(img);
     img.dataset.state = 'loading';
     img.referrerPolicy = 'no-referrer';
     imageUrl(img.dataset.src).then(
@@ -748,6 +775,245 @@ function hydrateMedia(root) {
       card.querySelector('.card-image')?.addEventListener('error', (e) => e.target.remove());
     });
   });
+}
+// Image toolbar: a ratio button, a size-basis button and a px field. The two buttons open
+// their choices below them; the ratio menu also picks which part of a cropped image to keep.
+const imageRatios = ['', '1:1', '4:3', '3:2', '16:9', '3:4', '9:16'];
+const imagePositionNames = {
+  top: 'posTop',
+  bottom: 'posBottom',
+  left: 'posLeft',
+  right: 'posRight',
+  center: 'posCenter',
+};
+const svgIcon = (body) =>
+  `<svg class="im-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">${body}</svg>`;
+// The shape of the ratio itself; the original ratio is drawn as a picture.
+function ratioIcon(ratio) {
+  const r = ratioValue(ratio);
+  if (!r)
+    return svgIcon(
+      '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M4.5 14l4-4.5 3 3 2-2 2.5 3.5"/><circle cx="13" cy="8" r="1.2"/>',
+    );
+  const [w, h] = r >= 1 ? [15, 15 / r] : [15 * r, 15];
+  return svgIcon(
+    `<rect x="${(20 - w) / 2}" y="${(20 - h) / 2}" width="${w}" height="${h}" rx="1.5"/>`,
+  );
+}
+const fitIcons = {
+  width: svgIcon('<path d="M2.5 10h15M6 6.5L2.5 10 6 13.5M14 6.5l3.5 3.5-3.5 3.5"/>'),
+  height: svgIcon('<path d="M10 2.5v15M6.5 6L10 2.5 13.5 6M6.5 14l3.5 3.5 3.5-3.5"/>'),
+};
+const caret = svgIcon('<path d="M6 8l4 4 4-4"/>').replace('im-icon', 'im-caret');
+let imageMenu = null;
+function closeImageMenu() {
+  imageMenu?.close();
+}
+// Hovering an image shows its toolbar inside its top edge; clicking (or tapping) the image or
+// using the toolbar pins it until a click elsewhere.
+function openImageMenu(handle, pinned = true) {
+  closeImageMenu();
+  const menu = document.createElement('div');
+  menu.className = 'image-menu';
+  menu.setAttribute('role', 'toolbar');
+  menu.setAttribute('aria-label', tr('imageSettings'));
+  document.body.append(menu);
+  let spec = { ...handle.spec };
+  let fit = spec.height && !spec.width ? 'height' : 'width';
+  // Which choice list is open: 'ratio', 'fit' or none.
+  let open = null;
+  const img = () => handle.figure?.querySelector('img');
+  const rendered = () => img()?.getBoundingClientRect() ?? { width: 0, height: 0 };
+  const currentRatio = () => (spec.width && spec.height ? '' : spec.ratio);
+  const item = (value, checked, icon, label) =>
+    `<button type="button" role="menuitemradio" aria-checked="${checked}" data-value="${value}">${icon}<span>${label}</span><span class="im-check" aria-hidden="true">${checked ? '✓' : ''}</span></button>`;
+  function choices() {
+    if (open === 'fit')
+      return `<div class="im-drop" role="menu" data-menu="fit">${['width', 'height']
+        .map((f) => item(f, f === fit, fitIcons[f], tr(f === 'height' ? 'fitHeight' : 'fitWidth')))
+        .join('')}</div>`;
+    if (open !== 'ratio') return '';
+    const cropped = spec.ratio || (spec.width && spec.height);
+    return `<div class="im-drop" role="menu" data-menu="ratio">${imageRatios
+      .map((r) => item(r, r === currentRatio(), ratioIcon(r), r || tr('ratioOriginal')))
+      .join('')}${
+      cropped
+        ? `<div class="im-sep" role="separator"></div><div class="im-sub">${tr('cropPosition')}</div><div class="im-pos" role="group" aria-label="${tr('cropPosition')}">${Object.entries(
+            imagePositionNames,
+          )
+            .map(
+              ([v, k]) =>
+                `<button type="button" data-pos="${v}" aria-pressed="${(spec.pos || 'center') === v}">${tr(k)}</button>`,
+            )
+            .join('')}</div>`
+        : ''
+    }</div>`;
+  }
+  function draw(focus) {
+    const size = fit === 'height' ? spec.height : spec.width;
+    const shown = Math.round(fit === 'height' ? rendered().height : rendered().width);
+    const sizeLabel = tr(fit === 'height' ? 'imageHeight' : 'imageWidth');
+    menu.innerHTML = `<div class="im-item"><button type="button" class="im-tool" data-open="ratio" aria-haspopup="menu" aria-expanded="${open === 'ratio'}" aria-label="${tr('aspectRatio')}: ${currentRatio() || tr('ratioOriginal')}" title="${tr('aspectRatio')}">${ratioIcon(currentRatio())}<span class="im-tool-label">${currentRatio() || tr('ratioOriginal')}</span>${caret}</button>${open === 'ratio' ? choices() : ''}</div><div class="im-item"><button type="button" class="im-tool" data-open="fit" aria-haspopup="menu" aria-expanded="${open === 'fit'}" aria-label="${tr('sizeBasis')}: ${tr(fit === 'height' ? 'fitHeight' : 'fitWidth')}" title="${tr('sizeBasis')}">${fitIcons[fit]}${caret}</button>${open === 'fit' ? choices() : ''}</div><label class="im-size" title="${sizeLabel}"><input type="number" min="40" max="9999" step="10" value="${size || ''}" placeholder="${shown || ''}" aria-label="${sizeLabel} (px)"><span aria-hidden="true">px</span></label>`;
+    bindMenu();
+    place();
+    if (focus) menu.querySelector(focus)?.focus({ preventScroll: true });
+  }
+  const markSelected = () => handle.figure?.classList.toggle('selected', pinned);
+  function pin() {
+    if (pinned) return;
+    pinned = true;
+    clearTimeout(hideTimer);
+    markSelected();
+  }
+  function apply(next, focus) {
+    spec = next;
+    handle.update(spec);
+    markSelected();
+    draw(focus);
+  }
+  function setSize(value, focus) {
+    const n = Math.max(40, Math.min(9999, Math.round(Number(value) || 0)));
+    if (!value || !Number(value)) return apply({ ...spec, width: 0, height: 0 }, focus);
+    apply(
+      fit === 'height' ? { ...spec, width: 0, height: n } : { ...spec, width: n, height: 0 },
+      focus,
+    );
+  }
+  function bindMenu() {
+    menu.querySelectorAll('[data-open]').forEach((b) => {
+      b.onclick = () => {
+        open = open === b.dataset.open ? null : b.dataset.open;
+        draw(open ? '.im-drop [aria-checked="true"]' : `[data-open="${b.dataset.open}"]`);
+      };
+    });
+    menu.querySelectorAll('[data-menu] [role="menuitemradio"]').forEach((b) => {
+      b.onclick = () => {
+        const kind = b.parentElement.dataset.menu;
+        const value = b.dataset.value;
+        open = null;
+        // A ratio replaces an explicit box (400x300); its width stays.
+        if (kind === 'ratio')
+          return apply(
+            { ...spec, ratio: value, height: spec.width ? 0 : spec.height },
+            '[data-open="ratio"]',
+          );
+        if (value === fit) return draw('[data-open="fit"]');
+        fit = value;
+        // Switching keeps the picture the same size, now measured the other way.
+        if (!spec.width && !spec.height) return draw('[data-open="fit"]');
+        const box = rendered();
+        setSize(Math.round(fit === 'height' ? box.height : box.width), '[data-open="fit"]');
+      };
+    });
+    menu.querySelectorAll('[data-pos]').forEach((b) => {
+      b.onclick = () =>
+        apply(
+          { ...spec, pos: b.dataset.pos === 'center' ? '' : b.dataset.pos },
+          `[data-pos="${b.dataset.pos}"]`,
+        );
+    });
+    // Empty means automatic size. Typing does not resize until Enter or leaving the field.
+    const number = menu.querySelector('input');
+    number.onchange = () => setSize(number.value, '.im-size input');
+    number.onfocus = () => {
+      if (!open) return;
+      open = null;
+      draw('.im-size input');
+    };
+  }
+  function place() {
+    if (!handle.figure?.isConnected) return close();
+    const rect = handle.figure.getBoundingClientRect();
+    // The choice list is absolutely positioned, so this is the bar's own height.
+    const h = menu.offsetHeight;
+    const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+    // Inside the image along its top edge. When that edge scrolls away the bar stays at the top
+    // of the view, but never leaves the image.
+    const top = Math.max(
+      rect.top + 8,
+      Math.min(Math.max(rect.top, view.top) + 8, rect.bottom - h - 8),
+    );
+    menu.style.top = top + 'px';
+    menu.style.left =
+      Math.max(8, Math.min(rect.left + 8, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.hidden = rect.bottom < view.top || rect.top > view.bottom;
+    // A choice list opens upward when it would run off the bottom of the window.
+    const drop = menu.querySelector('.im-drop');
+    drop?.classList.toggle(
+      'up',
+      top + h + drop.offsetHeight + 8 > innerHeight && top - view.top > drop.offsetHeight + 8,
+    );
+  }
+  const outside = (e) => {
+    if (menu.contains(e.target) || handle.figure?.contains(e.target)) return;
+    close();
+  };
+  // An unpinned bar goes away shortly after the pointer leaves both the image and the bar.
+  let hideTimer = 0;
+  const hover = (e) => {
+    if (pinned) return;
+    clearTimeout(hideTimer);
+    if (menu.contains(e.target) || handle.figure?.contains(e.target)) return;
+    hideTimer = setTimeout(close, 250);
+  };
+  const keydown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!open) return close();
+      const was = open;
+      open = null;
+      return draw(`[data-open="${was}"]`);
+    }
+    // Arrow keys move through an open choice list.
+    if (open && ['ArrowDown', 'ArrowUp'].includes(e.key) && menu.contains(document.activeElement)) {
+      e.preventDefault();
+      const items = [...menu.querySelectorAll('.im-drop button')];
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    }
+  };
+  const scroller = handle.figure.closest('.doc-scroll');
+  function close() {
+    if (imageMenu?.menu !== menu) return;
+    imageMenu = null;
+    clearTimeout(hideTimer);
+    menu.remove();
+    handle.figure?.classList.remove('selected');
+    document.removeEventListener('pointerover', hover);
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', keydown, true);
+    scroller?.removeEventListener('scroll', place);
+    window.removeEventListener('resize', place);
+  }
+  document.addEventListener('pointerover', hover);
+  document.addEventListener('pointerdown', outside, true);
+  document.addEventListener('keydown', keydown, true);
+  menu.addEventListener('pointerdown', pin);
+  menu.addEventListener('focusin', pin);
+  scroller?.addEventListener('scroll', place);
+  window.addEventListener('resize', place);
+  imageMenu = {
+    menu,
+    handle,
+    close,
+    pin,
+    get pinned() {
+      return pinned;
+    },
+    // After a drag on the handle, show the new size.
+    refresh(next) {
+      spec = { ...next.spec };
+      handle.figure = next.figure;
+      handle.md = next.md;
+      handle.spec = spec;
+      markSelected();
+      draw();
+    },
+  };
+  markSelected();
+  // Only a deliberate click moves focus into the bar; hovering must not steal the caret.
+  draw(pinned ? '[data-open="ratio"]' : undefined);
 }
 function openExternal(href) {
   const a = document.createElement('a');
@@ -1131,6 +1397,12 @@ function createLiveEditor(el, text, onChange) {
       e.preventDefault();
       return openExternal(card.dataset.card);
     }
+    const figure = e.target.closest('.md-figure');
+    if (figure) {
+      e.preventDefault();
+      if (imageMenu?.handle.figure === figure) return imageMenu.pin();
+      return openImageMenu(imageHandle(figure));
+    }
     if (!box && !link) return;
     let line = e.target;
     while (line.parentNode !== el) line = line.parentNode;
@@ -1147,6 +1419,102 @@ function createLiveEditor(el, text, onChange) {
     paint();
     if (sel) setSel(sel.start, sel.end);
     onChange(lines.join('\n'));
+  });
+  // An image is addressed by its line and which copy of the same Markdown it is on that line.
+  function imageHandle(figure) {
+    let line = figure;
+    while (line.parentNode !== el) line = line.parentNode;
+    const md = figure.dataset.md;
+    const nth = [...line.querySelectorAll('.md-figure')]
+      .filter((f) => f.dataset.md === md)
+      .indexOf(figure);
+    const handle = {
+      i: [...el.children].indexOf(line),
+      md,
+      nth,
+      figure,
+      spec: parseImageAlt(md.match(/^!\[([^\]]*)\]/)[1]),
+      // Each change is its own undo step, except a slider drag ('live'), which is one step.
+      update(spec, live = false) {
+        const at = (() => {
+          let from = -1;
+          for (let k = 0; k <= handle.nth; k++) {
+            from = lines[handle.i].indexOf(handle.md, from + 1);
+            if (from < 0) return -1;
+          }
+          return from;
+        })();
+        if (at < 0) return;
+        const next = handle.md.replace(/^!\[[^\]]*\]/, `![${imageAlt(spec)}]`);
+        if (next === handle.md) return;
+        pushUndo(live ? 'image' : 'force');
+        const sel = document.activeElement === el ? getSel() : null;
+        const start = lineStart(handle.i) + at;
+        const delta = next.length - handle.md.length;
+        const line = lines[handle.i];
+        lines[handle.i] = line.slice(0, at) + next + line.slice(at + handle.md.length);
+        paint();
+        if (sel) {
+          const shift = (pos) => (pos > start ? pos + delta : pos);
+          setSel(shift(sel.start), shift(sel.end));
+        }
+        onChange(lines.join('\n'));
+        // The line re-rendered: find this image's new element.
+        const nth = handle.nth;
+        handle.md = next;
+        handle.spec = spec;
+        handle.figure =
+          [...el.children[handle.i].querySelectorAll('.md-figure')].filter(
+            (f) => f.dataset.md === next,
+          )[nth] ?? null;
+        return handle.figure;
+      },
+    };
+    return handle;
+  }
+  el.addEventListener('pointerover', (e) => {
+    const figure = e.pointerType === 'mouse' && e.target.closest('.md-figure');
+    if (!figure || imageMenu?.handle.figure === figure || imageMenu?.pinned) return;
+    openImageMenu(imageHandle(figure), false);
+  });
+  // Dragging the corner handle resizes; width-first images keep a width, height-first a height.
+  el.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.md-resize');
+    if (!grip || e.button > 0) return;
+    e.preventDefault();
+    const handle = imageHandle(grip.closest('.md-figure'));
+    const img = handle.figure.querySelector('img');
+    const box = img.getBoundingClientRect();
+    const startX = e.clientX;
+    const maxWidth = el.clientWidth;
+    const heightFirst = handle.spec.height && !handle.spec.width;
+    let width = box.width;
+    grip.setPointerCapture(e.pointerId);
+    handle.figure.classList.add('resizing');
+    const move = (ev) => {
+      width = Math.round(Math.max(40, Math.min(maxWidth, box.width + ev.clientX - startX)));
+      img.style.width = width + 'px';
+      img.style.height = Math.round((width * box.height) / box.width) + 'px';
+    };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      handle.figure.classList.remove('resizing');
+      const before = handle.md;
+      const spec = { ...handle.spec };
+      if (heightFirst) spec.height = Math.round((width * box.height) / box.width);
+      else {
+        spec.width = width;
+        // An explicit box (400x300) keeps its shape as it scales.
+        if (spec.height) spec.height = Math.round((width * box.height) / box.width);
+      }
+      if (!handle.update(spec)) sizeImage(img);
+      if (imageMenu?.handle.md === before) imageMenu.refresh(handle);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
   });
   // Remembered so the image button can insert where the caret was before it took focus.
   let lastSel = null;
@@ -1403,6 +1771,8 @@ const endComposition = () => {
 document.addEventListener('compositionend', endComposition, true);
 document.addEventListener('focusout', () => composing && endComposition(), true);
 function render() {
+  // The page is rebuilt, so the image the panel points at goes away.
+  closeImageMenu();
   // Signed out (e.g. the session expired mid-request): keep the login form on screen.
   if (!token) return;
   // Replacing an input mid-IME loses the pre-edit text; wait for the commit.
