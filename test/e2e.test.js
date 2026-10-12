@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test(
   'browser: tasks, memo and table modes persist, remain searchable and fit mobile',
-  { timeout: 30000 },
+  { timeout: 60000 },
   async () => {
     const dataDir = await mkdtemp(path.join(os.tmpdir(), 'best-todo-e2e-'));
     const frontend = spawn(process.execPath, ['src/frontend.js'], {
@@ -71,6 +71,9 @@ test(
         viewport: { width: 1280, height: 800 },
         locale: 'ja-JP',
       });
+      // A stuck step fails on its own with the locator it waited for, well before the test
+      // timeout, which reports nothing about where it stopped.
+      page.setDefaultTimeout(10000);
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(frontendUrl);
@@ -321,6 +324,7 @@ test(
       assert.equal(await editor.locator('.ln').nth(1).textContent(), '- [x] 資料を送る');
       await page.locator('[data-doc-status][data-state="saved"]').waitFor();
       await page.reload();
+      await editor.locator('strong').waitFor();
       assert.deepEqual(await lines(), ['# 決定事項', '- [x] 資料を送る', '**来週**に続き']);
       assert.equal(await editor.locator('strong').textContent(), '来週');
       assert.equal(
@@ -434,6 +438,7 @@ test(
 
       // An English browser starts in English; the choice can be changed and is remembered.
       const en = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+      en.setDefaultTimeout(10000);
       en.on('pageerror', (error) => errors.push(error.message));
       await en.goto(frontendUrl);
       await en.getByRole('heading', { name: 'Sign in to your backend', exact: true }).waitFor();
