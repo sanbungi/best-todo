@@ -440,11 +440,13 @@ const modes = {
   table: { name: 'kindTable', icon: '▤' },
   doc: { name: 'kindDoc', icon: '¶' },
 };
+// A list may have no icon (an empty string).
+const listLabel = (list) => [list.icon, list.name].filter(Boolean).join(' ');
 const kindName = (kind) => tr(modes[kind || 'task'].name);
 function meta(t) {
   const list = state.query && state.lists.find((l) => l.id === t.listId);
   const parts = [
-    list ? `<span class="list-badge">${esc(list.icon)} ${esc(list.name)}</span>` : '',
+    list ? `<span class="list-badge">${esc(listLabel(list))}</span>` : '',
     t.dueDate
       ? `<span class="${t.dueDate < today() && !t.completed ? 'overdue' : ''}" title="${esc(t.dueDate)}">${esc(tr('dueBy', { date: formatDue(t.dueDate) }))}</span>`
       : '',
@@ -663,7 +665,7 @@ function docPage(t) {
   const body = state.docRaw
     ? `<textarea id="doc-raw" class="doc-raw" aria-label="${tr('docSource')}" spellcheck="false"></textarea>`
     : `<div id="doc-editor" class="doc-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${tr('docBody')}" data-placeholder="${tr('docPlaceholder')}" spellcheck="false"></div>`;
-  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span><button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
+  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span><button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(listLabel(l))}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
 }
 const autosize = (el) => {
   el.style.height = 'auto';
@@ -1307,7 +1309,7 @@ function listDialog(list = null, appearance = false) {
   if (appearance) {
     const fields = document.createElement('div');
     fields.className = 'appearance-fields';
-    fields.innerHTML = `<label>${tr('icon')}<input class="control" name="icon" maxlength="8" required value="${esc(list.icon)}" aria-label="${tr('iconHint')}"></label><div class="icon-presets">${['☰', '★', '♥', '●', '☀', '✓', '🏠', '💼', '🛒', '📚', '🎯', '✈️'].map((icon) => `<button type="button" class="btn" data-icon="${icon}" aria-label="${icon}">${icon}</button>`).join('')}</div><label>${tr('color')}<input type="color" name="color" value="${esc(list.color)}"></label>`;
+    fields.innerHTML = `<label>${tr('icon')}<input class="control" name="icon" maxlength="8" value="${esc(list.icon)}" placeholder="${tr('noIcon')}" aria-label="${tr('iconHint')}"></label><div class="icon-presets"><button type="button" class="btn no-icon" data-icon="" aria-label="${tr('noIcon')}" title="${tr('noIcon')}">${tr('none')}</button>${['☰', '★', '♥', '●', '☀', '✓', '🏠', '💼', '🛒', '📚', '🎯'].map((icon) => `<button type="button" class="btn" data-icon="${icon}" aria-label="${icon}">${icon}</button>`).join('')}</div><label>${tr('color')}<input type="color" name="color" value="${esc(list.color)}"></label>`;
     form.insertBefore(fields, form.querySelector('.field-actions'));
     fields.querySelectorAll('[data-icon]').forEach(
       (b) =>

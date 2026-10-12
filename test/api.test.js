@@ -94,7 +94,10 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     assert.equal(renamed.icon, '💼');
     await req('/lists/' + l.id, 'PATCH', { pinned: 'true' }, 400);
     await req('/lists/' + l.id, 'PATCH', { color: 'red' }, 400);
-    await req('/lists/' + l.id, 'PATCH', { icon: '' }, 400);
+    assert.equal((await req('/lists/' + l.id, 'PATCH', { icon: '' })).icon, '');
+    assert.equal((await req('/lists/' + l.id, 'PATCH', { icon: ' ' })).icon, '');
+    await req('/lists/' + l.id, 'PATCH', { icon: '123456789' }, 400);
+    await req('/lists/' + l.id, 'PATCH', { icon: '💼' });
     const t = await req(
       '/tasks',
       'POST',

@@ -115,6 +115,21 @@ test(
         () => document.querySelector('.list-caption')?.textContent === 'マイリスト 1',
       );
       assert.equal(await page.locator('[data-list-id="inbox"]').count(), 1);
+      // The icon can be removed again.
+      await page.locator('[data-list-options="inbox"]').click();
+      await page.getByRole('menuitem', { name: 'アイコンと色を設定' }).click();
+      await page.getByRole('button', { name: 'アイコンなし' }).click();
+      await page.locator('#list-form button[type="submit"]').click();
+      await page.waitForFunction(
+        () => document.querySelector('[data-list-id="inbox"] .nav-icon')?.textContent === '',
+      );
+      await page.locator('[data-list-options="inbox"]').click();
+      await page.getByRole('menuitem', { name: 'アイコンと色を設定' }).click();
+      await page.locator('[data-icon="💼"]').click();
+      await page.locator('#list-form button[type="submit"]').click();
+      await page.waitForFunction(
+        () => document.querySelector('[data-list-id="inbox"] .nav-icon')?.textContent === '💼',
+      );
       await page.locator('[data-new-list]').click();
       await page.getByLabel('リスト名', { exact: true }).fill('自由な名前');
       const todayList = page.getByRole('checkbox', { name: '今日のリストを作る' });

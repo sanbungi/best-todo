@@ -1532,6 +1532,9 @@ dialog {
   padding: 8px;
   font-size: 20px;
 }
+.icon-presets .no-icon {
+  font-size: 13px;
+}
 
 /* Shared input language: same height, radius, border, and action placement. */
 .control {

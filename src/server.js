@@ -330,7 +330,7 @@ export const server = http.createServer(async (req, res) => {
           const b = await body(req);
           const next = { ...db.prepare('SELECT * FROM lists WHERE id=?').get(id) };
           if ('name' in b) next.name = cleanText(b.name, 'listName', 100);
-          if ('icon' in b) next.icon = cleanText(b.icon, 'icon', 8);
+          if ('icon' in b) next.icon = cleanText(b.icon, 'icon', 8, true);
           if ('color' in b) {
             if (typeof b.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(b.color))
               fail(400, 'invalidColor');
