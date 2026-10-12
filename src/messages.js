@@ -36,6 +36,9 @@ const catalog = {
     cellsOnlyForTables: '列を保存できるのは表モードだけです',
     cellTooLong: '各列は500文字以内で入力してください',
     cellsEmpty: '少なくとも1列に内容を入力してください',
+    unsupportedImage: 'PNG・JPEG・GIF・WebP の画像を指定してください',
+    imageNotFound: '画像がありません',
+    invalidUrl: 'URLが不正です',
   },
   en: {
     invalidField: 'Invalid {field}',
@@ -73,6 +76,9 @@ const catalog = {
     cellsOnlyForTables: 'Only tables can have columns',
     cellTooLong: 'Each column must be 500 characters or fewer',
     cellsEmpty: 'Fill in at least one column',
+    unsupportedImage: 'Use a PNG, JPEG, GIF or WebP image',
+    imageNotFound: 'Image not found',
+    invalidUrl: 'Invalid URL',
   },
 };
 const fields = {

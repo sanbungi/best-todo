@@ -18,6 +18,7 @@ import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebChromeClient;
@@ -42,7 +43,10 @@ public class MainActivity extends Activity {
     private static final long UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000;
     private static final String PREFS = "updates";
 
+    private static final int FILE_CHOOSER_REQUEST = 1;
+
     private WebView webView;
+    private ValueCallback<Uri[]> fileChooserCallback;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -219,7 +223,18 @@ public class MainActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
 
-    /** alert() / confirm() をネイティブのダイアログで表示する。 */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != FILE_CHOOSER_REQUEST) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
+        if (fileChooserCallback == null) return;
+        fileChooserCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+        fileChooserCallback = null;
+    }
+
+    /** alert() / confirm() をネイティブのダイアログで表示し、<input type="file"> の選択画面を開く。 */
     private class DialogWebChromeClient extends WebChromeClient {
         @Override
         public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
@@ -241,6 +256,24 @@ public class MainActivity extends Activity {
                     .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel())
                     .show();
+            return true;
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            // 前回の選択が終わっていなければ取り消して、WebView 側を待たせたままにしない
+            if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
+            fileChooserCallback = callback;
+            Intent intent = params.createIntent();
+            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE)
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+            } catch (ActivityNotFoundException e) {
+                fileChooserCallback = null;
+                callback.onReceiveValue(null);
+            }
             return true;
         }
     }

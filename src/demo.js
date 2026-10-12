@@ -2,7 +2,7 @@ import { seed } from './seed.js';
 
 // Public demo: shared data is wiped and reseeded periodically. Off unless DEMO_MODE=true.
 export const demoMode = process.env.DEMO_MODE === 'true';
-export const demoLimits = { lists: 50, tasks: 1000 };
+export const demoLimits = { lists: 50, tasks: 1000, images: 200 };
 
 function resetMinutes() {
   const minutes = Number(process.env.DEMO_RESET_MINUTES ?? 60);
@@ -15,7 +15,9 @@ export function resetDemoData(db) {
   db.exec('BEGIN IMMEDIATE');
   try {
     // No empty inbox, so visitors land on a seeded list.
-    db.exec('DELETE FROM tasks; DELETE FROM lists; DROP TABLE IF EXISTS seeds;');
+    db.exec(
+      'DELETE FROM tasks; DELETE FROM lists; DELETE FROM images; DROP TABLE IF EXISTS seeds;',
+    );
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

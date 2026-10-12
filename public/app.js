@@ -200,6 +200,7 @@ function showLogin() {
   state.doc = null;
   state.docDraft = null;
   serverInfo = null;
+  clearMediaCache();
   state.sessionSettings = null;
   demo = null;
   demoChecked = false;
@@ -276,10 +277,10 @@ async function api(path, method = 'GET', data) {
     redirect: 'error',
     headers: {
       'Accept-Language': language(),
-      ...(data ? { 'Content-Type': 'application/json' } : {}),
+      ...(data ? { 'Content-Type': data instanceof Blob ? data.type : 'application/json' } : {}),
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: data instanceof Blob ? data : data ? JSON.stringify(data) : undefined,
   });
   // A proxy in front of the backend may answer with a non-JSON page.
   const result = await r.json().catch(() => ({}));
@@ -665,12 +666,132 @@ function docPage(t) {
   const body = state.docRaw
     ? `<textarea id="doc-raw" class="doc-raw" aria-label="${tr('docSource')}" spellcheck="false"></textarea>`
     : `<div id="doc-editor" class="doc-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${tr('docBody')}" data-placeholder="${tr('docPlaceholder')}" spellcheck="false"></div>`;
-  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span><button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(listLabel(l))}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
+  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span>${serverSupports('images') ? `<button type="button" class="btn doc-image" data-doc-image title="${tr('insertImage')}" aria-label="${tr('insertImage')}"><span aria-hidden="true">🖼</span><span class="doc-image-label">${tr('image')}</span></button><input type="file" accept="image/*" multiple hidden data-image-input>` : ''}<button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(listLabel(l))}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
 }
 const autosize = (el) => {
   el.style.height = 'auto';
   el.style.height = el.scrollHeight + 'px';
 };
+// Uploaded images need the session token, so they are fetched here and shown as blob: URLs.
+const imageUrls = new Map();
+const cards = new Map();
+function clearMediaCache() {
+  for (const url of imageUrls.values()) url.then(URL.revokeObjectURL, () => {});
+  imageUrls.clear();
+  cards.clear();
+}
+function imageUrl(src) {
+  if (!src.startsWith('/api/')) return Promise.resolve(src);
+  if (!imageUrls.has(src))
+    imageUrls.set(
+      src,
+      fetch(backend + src, {
+        credentials: 'omit',
+        redirect: 'error',
+        headers: { Authorization: 'Bearer ' + token },
+      })
+        .then((r) => {
+          if (!r.ok) throw Error(r.status);
+          return r.blob();
+        })
+        .then((blob) => URL.createObjectURL(blob))
+        .catch((error) => {
+          imageUrls.delete(src);
+          throw error;
+        }),
+    );
+  return imageUrls.get(src);
+}
+function cardInfo(url) {
+  if (!cards.has(url))
+    cards.set(
+      url,
+      api('/ogp?url=' + encodeURIComponent(url)).catch(() => {
+        cards.delete(url);
+        return null;
+      }),
+    );
+  return cards.get(url);
+}
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
+// Card markup uses spans only: the editor treats a <div> inside a line as a new line.
+function cardHtml(url, info) {
+  const site = esc(info?.siteName || hostOf(url));
+  if (!info) return `<span class="card-body"><span class="card-site">${site}</span></span>`;
+  return `<span class="card-body"><span class="card-title">${esc(info.title || url)}</span>${info.description ? `<span class="card-desc">${esc(info.description)}</span>` : ''}<span class="card-site">${site}</span></span>${info.image ? `<img class="card-image" alt="" referrerpolicy="no-referrer" loading="lazy" src="${esc(info.image)}">` : ''}`;
+}
+function hydrateMedia(root) {
+  root.querySelectorAll('img.md-img:not([data-state])').forEach((img) => {
+    img.dataset.state = 'loading';
+    img.referrerPolicy = 'no-referrer';
+    imageUrl(img.dataset.src).then(
+      (url) => {
+        img.src = url;
+        img.dataset.state = 'ready';
+      },
+      () => (img.dataset.state = 'broken'),
+    );
+  });
+  root.querySelectorAll('.md-card:not([data-state])').forEach((card) => {
+    const url = card.dataset.card;
+    card.dataset.state = 'loading';
+    card.innerHTML = `<span class="card-body"><span class="card-site">${esc(hostOf(url))}</span><span class="card-desc">${tr('cardLoading')}</span></span>`;
+    cardInfo(url).then((info) => {
+      card.innerHTML = cardHtml(url, info);
+      card.dataset.state = info?.title ? 'ready' : 'bare';
+      card.querySelector('.card-image')?.addEventListener('error', (e) => e.target.remove());
+    });
+  });
+}
+function openExternal(href) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.click();
+}
+const imageFiles = (transfer) =>
+  [...(transfer?.files ?? [])].filter((file) => file.type.startsWith('image/'));
+// Phone photos are large; scale them down before they leave the device.
+async function shrinkImage(file) {
+  if (file.type === 'image/gif' || file.size <= 1500000) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+    return blob && blob.size < file.size ? blob : file;
+  } catch {
+    return file;
+  }
+}
+let uploading = Promise.resolve();
+// Uploads run one at a time, so several pasted images land in order.
+function uploadImages(files, insert) {
+  uploading = uploading.then(() =>
+    run(async () => {
+      for (const file of files) {
+        toast(tr('imageUploading'));
+        const image = await api('/images', 'POST', await shrinkImage(file));
+        const alt =
+          file.name && !/^image\.\w+$/.test(file.name) ? file.name.replace(/\.\w+$/, '') : '';
+        insert(`![${alt.replace(/[[\]]/g, '')}](${image.url})`);
+      }
+      toast(tr('imageInserted'));
+    }),
+  );
+  return uploading;
+}
 let liveEditor = null;
 document.addEventListener('selectionchange', () => liveEditor?.updateActive());
 // A contenteditable editor whose model is the Markdown text, one <div class="ln"> per line.
@@ -690,7 +811,7 @@ function createLiveEditor(el, text, onChange) {
   };
   const inCode = (i) => lines.slice(0, i).filter((l) => /^\s*```/.test(l)).length % 2 === 1;
   function paint() {
-    const out = renderLines(lines.join('\n'));
+    const out = renderLines(lines.join('\n'), { cards: serverSupports('ogp') });
     while (el.childNodes.length > out.length || (el.lastChild && el.lastChild.nodeName !== 'DIV'))
       el.lastChild.remove();
     [...el.childNodes].forEach((node, i) => node.nodeName !== 'DIV' && node.remove());
@@ -705,6 +826,7 @@ function createLiveEditor(el, text, onChange) {
       div.className = 'ln ' + line.cls + (div.classList.contains('active') ? ' active' : '');
     });
     el.classList.toggle('is-empty', lines.length === 1 && !lines[0]);
+    hydrateMedia(el);
   }
   // Reads the lines back from the DOM, tolerating whatever shape a native edit left behind.
   function readNodes(root) {
@@ -712,6 +834,8 @@ function createLiveEditor(el, text, onChange) {
     let current = null;
     const visit = (node) => {
       for (const child of node.childNodes) {
+        // Link cards are decoration around the source text, not part of it.
+        if (child.classList?.contains('md-widget')) continue;
         if (child.nodeType === Node.TEXT_NODE) current = (current ?? '') + child.data;
         else if (child.nodeName === 'DIV' || child.nodeName === 'P') {
           if (current !== null) out.push(current);
@@ -738,7 +862,9 @@ function createLiveEditor(el, text, onChange) {
       const range = document.createRange();
       range.setStart(line, 0);
       range.setEnd(node, offset);
-      return lineStart([...el.children].indexOf(line)) + range.toString().length;
+      return (
+        lineStart([...el.children].indexOf(line)) + readNodes(range.cloneContents()).join('').length
+      );
     }
     const range = document.createRange();
     range.setStart(el, 0);
@@ -756,7 +882,9 @@ function createLiveEditor(el, text, onChange) {
     const i = lineAt(pos);
     let off = pos - lineStart(i);
     const div = el.children[i];
-    const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT, (n) =>
+      n.parentNode.closest('.md-widget') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    );
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       // At the end of a hidden syntax mark, prefer the start of the visible text after it.
       if (off < n.length || (off === n.length && !n.parentNode.closest('.md-mark')))
@@ -885,6 +1013,17 @@ function createLiveEditor(el, text, onChange) {
     apply(lines.join('\n'), start, end);
     return true;
   }
+  // Puts text on lines of its own at the caret (or at the end), e.g. an uploaded image.
+  function insertBlock(block) {
+    const value = lines.join('\n');
+    const sel = getSel() ?? lastSel ?? { start: value.length, end: value.length };
+    const before = value.slice(0, sel.start);
+    const after = value.slice(sel.end);
+    const head = before && !before.endsWith('\n') ? '\n' : '';
+    const tail = after.startsWith('\n') ? '' : '\n';
+    el.focus({ preventScroll: true });
+    apply(before + head + block + tail + after, (before + head + block).length + 1);
+  }
   function wrap(markText) {
     const sel = getSel();
     if (!sel) return;
@@ -919,9 +1058,32 @@ function createLiveEditor(el, text, onChange) {
   });
   el.addEventListener('paste', (e) => {
     e.preventDefault();
+    const images = serverSupports('images') ? imageFiles(e.clipboardData) : [];
+    if (images.length) return uploadImages(images, insertBlock);
     insertText((e.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n'));
   });
-  el.addEventListener('drop', (e) => e.preventDefault());
+  el.addEventListener('dragover', (e) => {
+    if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file')) e.preventDefault();
+  });
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const images = serverSupports('images') ? imageFiles(e.dataTransfer) : [];
+    if (!images.length) return;
+    // Drop where the pointer is, not where the caret was.
+    let range = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    const point = !range && document.caretPositionFromPoint?.(e.clientX, e.clientY);
+    if (point) {
+      range = document.createRange();
+      range.setStart(point.offsetNode, point.offset);
+    }
+    if (range && el.contains(range.startContainer)) {
+      el.focus({ preventScroll: true });
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    uploadImages(images, insertBlock);
+  });
   el.addEventListener('input', (e) => {
     if (!e.isComposing && !composing) sync();
   });
@@ -964,6 +1126,11 @@ function createLiveEditor(el, text, onChange) {
   el.addEventListener('mousedown', (e) => {
     const box = e.target.closest('.md-check');
     const link = e.target.closest('.md-link');
+    const card = e.target.closest('.md-card');
+    if (card) {
+      e.preventDefault();
+      return openExternal(card.dataset.card);
+    }
     if (!box && !link) return;
     let line = e.target;
     while (line.parentNode !== el) line = line.parentNode;
@@ -971,11 +1138,7 @@ function createLiveEditor(el, text, onChange) {
     if (link) {
       if (line.classList.contains('active') && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const a = document.createElement('a');
-      a.href = link.dataset.href;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      return a.click();
+      return openExternal(link.dataset.href);
     }
     e.preventDefault();
     const sel = document.activeElement === el ? getSel() : null;
@@ -985,13 +1148,17 @@ function createLiveEditor(el, text, onChange) {
     if (sel) setSel(sel.start, sel.end);
     onChange(lines.join('\n'));
   });
+  // Remembered so the image button can insert where the caret was before it took focus.
+  let lastSel = null;
   el.addEventListener('blur', () => updateActive());
+  el.addEventListener('focusout', () => (lastSel = getSel() ?? lastSel));
   paint();
   return {
     updateActive() {
       if (document.activeElement === el) updateActive();
     },
     selection: getSel,
+    insertBlock,
     focus(pos = 0, end = pos) {
       el.focus({ preventScroll: true });
       setSel(Math.min(pos, lines.join('\n').length), Math.min(end, lines.join('\n').length));
@@ -1060,6 +1227,31 @@ function bindDoc() {
     toast(tr('contentRequired'));
   };
   const raw = $('#doc-raw');
+  // The raw textarea gets images on lines of their own, like the live editor.
+  const insertRaw = (block) => {
+    // Looked up again: the page may have re-rendered while the image uploaded.
+    const raw = $('#doc-raw');
+    if (!raw) return;
+    const value = raw.value;
+    const before = value.slice(0, raw.selectionStart);
+    const after = value.slice(raw.selectionEnd);
+    const head = before && !before.endsWith('\n') ? '\n' : '';
+    const tail = after.startsWith('\n') ? '' : '\n';
+    raw.value = before + head + block + tail + after;
+    raw.selectionStart = raw.selectionEnd = (before + head + block).length + 1;
+    raw.oninput();
+  };
+  if ($('[data-doc-image]')) {
+    const input = $('[data-image-input]');
+    $('[data-doc-image]').onclick = () => input.click();
+    input.onchange = () => {
+      const files = [...input.files];
+      input.value = '';
+      uploadImages(files, (block) =>
+        state.docRaw ? insertRaw(block) : liveEditor?.insertBlock(block),
+      );
+    };
+  }
   if (raw) {
     liveEditor = null;
     raw.value = d.note;
@@ -1068,6 +1260,12 @@ function bindDoc() {
       d.note = raw.value;
       autosize(raw);
       scheduleDocSave();
+    };
+    raw.onpaste = (e) => {
+      const images = serverSupports('images') ? imageFiles(e.clipboardData) : [];
+      if (!images.length) return;
+      e.preventDefault();
+      uploadImages(images, insertRaw);
     };
     return;
   }

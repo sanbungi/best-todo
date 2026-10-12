@@ -18,6 +18,7 @@ import path from 'node:path';
 import { entryKind, entryCells, noteLimit, completable } from './entry-validation.js';
 import { apiError, describe, requestLanguage, serverError } from './messages.js';
 import { buildInfo } from './build-info.js';
+import { fetchOgp } from './ogp.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -30,6 +31,8 @@ title TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0, important INTEGER NOT
 myDay TEXT NOT NULL DEFAULT '', dueDate TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
 steps TEXT NOT NULL DEFAULT '[]', createdAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL,
+createdAt TEXT NOT NULL);
 `);
 const envSessionHours = process.env.AUTH_SESSION_TTL_HOURS || '24';
 db.prepare('INSERT OR IGNORE INTO settings VALUES (?, ?)').run('sessionTtlHours', envSessionHours);
@@ -130,6 +133,31 @@ async function body(req, maxBytes = 100000) {
     fail(400, 'invalidJson');
   }
 }
+// Images pasted into documents. The type comes from the file's own bytes, never the header,
+// so nothing but these formats is ever served back.
+const imageBytes = 10000000;
+const imageTypes = [
+  ['image/png', (b) => b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))],
+  ['image/jpeg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
+  ['image/gif', (b) => /^GIF8[79]a/.test(b.subarray(0, 6).toString('latin1'))],
+  [
+    'image/webp',
+    (b) =>
+      b.subarray(0, 4).toString('latin1') === 'RIFF' &&
+      b.subarray(8, 12).toString('latin1') === 'WEBP',
+  ],
+];
+async function rawBody(req, maxBytes) {
+  if (Number(req.headers['content-length']) > maxBytes) fail(413, 'payloadTooLarge');
+  const parts = [];
+  let size = 0;
+  for await (const part of req) {
+    size += part.length;
+    if (size > maxBytes) fail(413, 'payloadTooLarge');
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
 // Clients released before documents existed crash on unknown kinds, so they only see
 // documents when they ask for them with ?include=doc.
 const forClient = (url, rows) =>
@@ -174,7 +202,7 @@ export const server = http.createServer(async (req, res) => {
         return res.end();
       }
       if (p === '/api/health' && method === 'GET')
-        return send(200, { status: 'ok', features: ['doc'], ...build });
+        return send(200, { status: 'ok', features: ['doc', 'images', 'ogp'], ...build });
       if (p === '/api/demo' && method === 'GET') {
         if (!demoMode) fail(404, 'apiNotFound');
         return send(200, { ...demoCredentials, nextResetAt: nextDemoResetAt() });
@@ -207,6 +235,48 @@ export const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/auth/sessions/revoke' && method === 'POST')
         return send(200, revokeSessions(token));
+      if (p === '/api/images' && method === 'POST') {
+        const data = await rawBody(req, imageBytes);
+        const type = imageTypes.find(([, matches]) => matches(data))?.[0];
+        if (!type) fail(415, 'unsupportedImage');
+        demoQuota('images');
+        const id = randomUUID();
+        db.prepare('INSERT INTO images (id,type,data,createdAt) VALUES (?,?,?,?)').run(
+          id,
+          type,
+          data,
+          new Date().toISOString(),
+        );
+        return send(201, { id, url: '/api/images/' + id, type, size: data.length });
+      }
+      const im = p.match(/^\/api\/images\/([\w-]+)$/);
+      if (im && method === 'GET') {
+        const image = db.prepare('SELECT type,data FROM images WHERE id=?').get(im[1]);
+        if (!image) fail(404, 'imageNotFound');
+        res.writeHead(200, {
+          'Content-Type': image.type,
+          'Content-Length': image.data.length,
+          // Ids are never reused, so the bytes behind one never change.
+          'Cache-Control': 'private, max-age=31536000, immutable',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'",
+        });
+        return res.end(image.data);
+      }
+      if (p === '/api/ogp' && method === 'GET') {
+        let target;
+        try {
+          target = new URL(url.searchParams.get('url'));
+        } catch {
+          fail(400, 'invalidUrl');
+        }
+        if (!/^https?:$/.test(target.protocol) || target.username || target.password)
+          fail(400, 'invalidUrl');
+        return send(
+          200,
+          await fetchOgp(target.href, requestLanguage(req.headers['accept-language'])),
+        );
+      }
       if (p === '/api/import' && method === 'POST') {
         const b = await body(req, 10000000);
         if (!Array.isArray(b.items) || !b.items.length || b.items.length > 10000)

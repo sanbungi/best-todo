@@ -87,3 +87,26 @@ test('list rows preview the first line of text without Markdown syntax', () => {
   assert.equal(excerpt(''), '');
   assert.equal(excerpt('あ'.repeat(200)).length, 141);
 });
+
+test('images render after their kept source; only web and uploaded images are loaded', () => {
+  const [uploaded, web, unsafe] = renderLines(
+    '![猫](/api/images/abc-1)\n![](https://example.com/a.png)\n![x](javascript:alert(1))',
+  );
+  assert.match(uploaded.html, /<img class="md-img" data-src="\/api\/images\/abc-1" alt="猫"/);
+  assert.equal(textOf(uploaded.html), '![猫](/api/images/abc-1)');
+  assert.match(web.html, /data-src="https:\/\/example.com\/a.png"/);
+  assert.doesNotMatch(unsafe.html, /<img/);
+  assert.equal(excerpt('![](/api/images/a)\n本文 ![x](y) です'), '本文  です');
+});
+
+test('a URL alone on a line becomes a link card when cards are enabled', () => {
+  const text = 'https://example.com/a?b=1&c=2\n文中の https://example.com はそのまま';
+  const [card, sentence] = renderLines(text, { cards: true });
+  assert.equal(card.cls, 'md-cardline');
+  assert.match(
+    card.html,
+    /class="md-card md-widget" contenteditable="false" data-card="https:\/\/example.com\/a\?b=1&amp;c=2"/,
+  );
+  assert.equal(sentence.cls, 'md-text');
+  assert.equal(renderLines(text)[0].cls, 'md-text');
+});

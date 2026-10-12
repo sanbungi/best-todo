@@ -327,6 +327,32 @@ test(
         await page.getByRole('textbox', { name: 'ドキュメント名' }).inputValue(),
         '議事録',
       );
+      // Images go in from the image button; a URL alone on a line shows a link card.
+      await editor.locator('.ln').nth(2).click();
+      await page.keyboard.press('End');
+      await page.locator('[data-image-input]').setInputFiles({
+        name: 'photo.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+          'base64',
+        ),
+      });
+      await editor.locator('img.md-img[data-state="ready"]').waitFor();
+      await page.keyboard.type('http://127.0.0.1/');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('以上');
+      // Private addresses are never fetched, so the card shows just the host.
+      await editor.locator('.md-card[data-state="bare"]').waitFor();
+      // A card's text is decoration; each line's source is what gets saved.
+      const sources = () => editor.locator('.ln').evaluateAll((ls) => ls.map((l) => l.dataset.src));
+      const withMedia = await sources();
+      assert.match(withMedia[3], /^!\[photo\]\(\/api\/images\/[\w-]+\)$/);
+      assert.deepEqual(withMedia.slice(4), ['http://127.0.0.1/', '以上']);
+      await page.locator('[data-doc-status][data-state="saved"]').waitFor();
+      await page.reload();
+      await editor.locator('img.md-img[data-state="ready"]').waitFor();
+      assert.deepEqual(await sources(), withMedia);
       await page.getByRole('button', { name: 'マイタスクに戻る' }).click();
       const doc = page.locator('article.entry-doc').filter({ hasText: '議事録' });
       await doc.getByText('決定事項', { exact: true }).waitFor();

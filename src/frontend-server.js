@@ -45,7 +45,7 @@ export function createFrontendServer() {
         'Cache-Control': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy':
-          "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+          "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob: https: http:; connect-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         'Referrer-Policy': 'no-referrer',
       });
       res.end(req.method === 'HEAD' ? undefined : content);

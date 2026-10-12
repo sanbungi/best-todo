@@ -37,6 +37,11 @@ const ja = {
   password: 'パスワード',
   login: 'ログイン',
   sessionExpired: 'ログインの有効期限が切れました。もう一度ログインしてください',
+  image: '画像',
+  insertImage: '画像を挿入',
+  imageUploading: '画像をアップロードしています…',
+  imageInserted: '画像を挿入しました',
+  cardLoading: 'リンク先を読み込んでいます…',
   loginHint:
     '接続先のオリジンだけを入力してください。ログイン状態は同じブラウザにセッション期限まで保存されます。',
   demoHint:
@@ -232,6 +237,11 @@ const en = {
   password: 'Password',
   login: 'Sign in',
   sessionExpired: 'Your session has expired. Please sign in again',
+  image: 'Image',
+  insertImage: 'Insert image',
+  imageUploading: 'Uploading image…',
+  imageInserted: 'Image inserted',
+  cardLoading: 'Loading link preview…',
   loginHint:
     'Enter only the origin of your backend. You stay signed in on this browser until the session expires.',
   demoHint:

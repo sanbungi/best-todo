@@ -42,6 +42,7 @@ flowchart LR
 | Backend | `NODE_ENV`           | 本番では `production`（Dockerで設定済み）                                                                                    |
 | Backend | `DEMO_MODE`          | `true`で公開デモ環境として起動。[デモ環境](#デモ環境を公開する)を参照                                                        |
 | Backend | `DEMO_RESET_MINUTES` | デモデータのリセット間隔（分）。1〜1440、既定 `60`                                                                           |
+| Backend | `OGP_ALLOW_PRIVATE`  | `true`でリンクカードのOGP取得にプライベートアドレスへの接続を許可。社内サイトのカードが必要なときだけ設定                    |
 
 ### CORS_ORIGINS に追加するオリジン
 

@@ -8,9 +8,14 @@ const listMarker = /^(\s*)([-*+] \[[ xX]\] |[-*+] |(\d+)[.)] |> )/;
 
 const mark = (text, cls = '') => `<span class="md-mark${cls ? ' ' + cls : ''}">${esc(text)}</span>`;
 const safeUrl = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '');
+// Images are web images or ones uploaded to the backend (/api/images/<id>).
+const safeImage = (url) =>
+  /^https?:\/\//i.test(url) || /^\/api\/images\/[\w-]+$/.test(url) ? url : '';
+// A line holding nothing but a URL is shown as a link card.
+const cardLine = /^\s*(https?:\/\/[^\s<>"]+)\s*$/i;
 
 const inlinePattern =
-  /(`+)([^`]+?)\1|\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__|~~(?=\S)(.+?)~~|(?<![*\w])\*(?=[^\s*])(.+?)\*|(?<![_\w])_(?=[^\s_])(.+?)_(?!\w)|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  /(`+)([^`]+?)\1|\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__|~~(?=\S)(.+?)~~|(?<![*\w])\*(?=[^\s*])(.+?)\*|(?<![_\w])_(?=[^\s_])(.+?)_(?!\w)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)/g;
 
 export function inline(text) {
   let html = '';
@@ -18,13 +23,19 @@ export function inline(text) {
   for (const m of text.matchAll(inlinePattern)) {
     html += esc(text.slice(last, m.index));
     last = m.index + m[0].length;
-    const [whole, ticks, code, bold, bold2, strike, em, em2, label, url] = m;
+    const [whole, ticks, code, bold, bold2, strike, em, em2, alt, src, label, url] = m;
     if (ticks) html += `${mark(ticks)}<code>${esc(code)}</code>${mark(ticks)}`;
     else if (bold || bold2)
       html += `${mark(whole.slice(0, 2))}<strong>${inline(bold || bold2)}</strong>${mark(whole.slice(0, 2))}`;
     else if (strike) html += `${mark('~~')}<del>${inline(strike)}</del>${mark('~~')}`;
     else if (em || em2) html += `${mark(whole[0])}<em>${inline(em || em2)}</em>${mark(whole[0])}`;
-    else {
+    else if (src !== undefined) {
+      // The <img> has no text, so the line's text stays exactly its Markdown source.
+      const image = safeImage(src);
+      html += image
+        ? `${mark(whole, 'md-image-src')}<img class="md-img" data-src="${esc(image)}" alt="${esc(alt)}" contenteditable="false" draggable="false">`
+        : esc(whole);
+    } else {
       const href = safeUrl(url);
       html += href
         ? `${mark('[')}<span class="md-link" data-href="${esc(href)}">${inline(label)}</span>${mark(`](${url})`)}`
@@ -42,7 +53,7 @@ function tableRow(line) {
 }
 
 // Returns { cls, html } for every line. Code fences need context, so lines go in together.
-export function renderLines(text) {
+export function renderLines(text, { cards = false } = {}) {
   let inCode = false;
   return String(text)
     .split('\n')
@@ -53,6 +64,12 @@ export function renderLines(text) {
       }
       if (inCode) return { cls: 'md-codeline', html: esc(line) || '<br>' };
       if (!line) return { cls: 'md-empty', html: '<br>' };
+      const card = cards && line.match(cardLine);
+      if (card)
+        return {
+          cls: 'md-cardline',
+          html: `<span class="md-link md-card-url" data-href="${esc(card[1])}">${esc(line)}</span><span class="md-card md-widget" contenteditable="false" data-card="${esc(card[1])}"></span>`,
+        };
       const heading = line.match(/^(#{1,6}) /);
       if (heading)
         return {
@@ -114,6 +131,7 @@ export function excerpt(text, max = 140) {
     found = line
       .replace(/^#{1,6} /, '')
       .replace(listMarker, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/[*_~`]/g, '')
       .trim();
