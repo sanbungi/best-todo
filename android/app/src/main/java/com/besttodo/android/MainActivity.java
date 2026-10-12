@@ -16,9 +16,11 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -65,6 +67,8 @@ public class MainActivity extends Activity {
 
         webView.addJavascriptInterface(new AppBridge(), "AndroidApp");
         webView.setWebViewClient(new LocalAssetWebViewClient());
+        // WebChromeClient が無いと confirm() が常に false を返し、リスト削除などが進まない
+        webView.setWebChromeClient(new DialogWebChromeClient());
         webView.setBackgroundColor(APP_BACKGROUND);
 
         // targetSdk 35 以降は edge-to-edge が強制されるため、システムバーとキーボードの分だけ内側に寄せる
@@ -213,6 +217,32 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    /** alert() / confirm() をネイティブのダイアログで表示する。 */
+    private class DialogWebChromeClient extends WebChromeClient {
+        @Override
+        public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+            if (isFinishing() || isDestroyed()) return false;
+            new AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> result.confirm())
+                    .setOnCancelListener(dialog -> result.confirm())
+                    .show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+            if (isFinishing() || isDestroyed()) return false;
+            new AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> result.confirm())
+                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel())
+                    .show();
+            return true;
+        }
     }
 
     private class LocalAssetWebViewClient extends WebViewClient {
