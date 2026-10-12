@@ -281,10 +281,11 @@ async function api(path, method = 'GET', data) {
     },
     body: data ? JSON.stringify(data) : undefined,
   });
-  const result = await r.json();
+  // A proxy in front of the backend may answer with a non-JSON page.
+  const result = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401 && token) showLogin();
-    throw Error(result.error);
+    throw Error(result.error || `HTTP ${r.status}`);
   }
   return result;
 }
@@ -1149,8 +1150,27 @@ function serverSettings() {
     : '';
   return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${versions}${connection}${sessions}${data}</div></main>`;
 }
+// The server forgets the session at expiresAt; go to the login form then instead of failing later.
+function sessionExpired() {
+  try {
+    const { expiresAt } = JSON.parse(localStorage.getItem(authStorageKey) || '{}');
+    return !!expiresAt && Date.parse(expiresAt) <= Date.now();
+  } catch {
+    return false;
+  }
+}
+function checkSession() {
+  if (!token || !sessionExpired()) return;
+  showLogin();
+  toast(tr('sessionExpired'));
+}
+addEventListener(
+  'visibilitychange',
+  () => document.visibilityState === 'visible' && checkSession(),
+);
 let renderedDay = today();
 setInterval(() => {
+  checkSession();
   if (
     today() !== renderedDay &&
     token &&
@@ -1183,6 +1203,8 @@ const endComposition = () => {
 document.addEventListener('compositionend', endComposition, true);
 document.addEventListener('focusout', () => composing && endComposition(), true);
 function render() {
+  // Signed out (e.g. the session expired mid-request): keep the login form on screen.
+  if (!token) return;
   // Replacing an input mid-IME loses the pre-edit text; wait for the commit.
   if (composing) {
     renderPending = true;

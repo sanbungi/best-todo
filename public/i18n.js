@@ -36,6 +36,7 @@ const ja = {
   username: 'ユーザー名',
   password: 'パスワード',
   login: 'ログイン',
+  sessionExpired: 'ログインの有効期限が切れました。もう一度ログインしてください',
   loginHint:
     '接続先のオリジンだけを入力してください。ログイン状態は同じブラウザにセッション期限まで保存されます。',
   demoHint:
@@ -228,6 +229,7 @@ const en = {
   username: 'Username',
   password: 'Password',
   login: 'Sign in',
+  sessionExpired: 'Your session has expired. Please sign in again',
   loginHint:
     'Enter only the origin of your backend. You stay signed in on this browser until the session expires.',
   demoHint:

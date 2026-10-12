@@ -394,6 +394,17 @@ test(
       await en.reload();
       await en.getByRole('textbox', { name: '新しいタスク' }).waitFor();
       assert.equal(await en.locator('html').getAttribute('lang'), 'ja');
+      // A session that ends on the server sends the next request back to the login form.
+      const { token } = await en.evaluate(() => JSON.parse(localStorage.getItem('backendLogin')));
+      await fetch(base + '/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+      });
+      await en.getByRole('textbox', { name: '新しいタスク' }).fill('期限切れ後');
+      await en.getByRole('textbox', { name: '新しいタスク' }).press('Enter');
+      await en.getByRole('heading', { name: 'バックエンドにログイン', exact: true }).waitFor();
+      await en.waitForTimeout(300);
+      assert.equal(await en.locator('.sidebar').count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await browser?.close();
