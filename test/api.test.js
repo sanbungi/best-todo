@@ -21,6 +21,7 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
         AUTH_PASSWORD: 'test-password-123',
         SEED_DATA: 'false',
         CORS_ORIGINS: 'https://frontend.example',
+        TRUST_PROXY: 'true',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -65,6 +66,17 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
       { id: 'inbox', name: 'マイタスク', pinned: 0, listDate: '', icon: '☰', color: '#6488d8' },
     ]);
     await req('/auth/login', 'POST', { username: 'tester', password: 'incorrect' }, 401);
+    // Wrong guesses lock out only the client making them, even behind a shared proxy.
+    const loginFrom = (client, password) =>
+      fetch(base + '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.1, ' + client },
+        body: JSON.stringify({ username: 'tester', password }),
+      });
+    for (let i = 0; i < 10; i++)
+      assert.equal((await loginFrom('203.0.113.9', 'incorrect')).status, 401);
+    assert.equal((await loginFrom('203.0.113.9', 'test-password-123')).status, 429);
+    assert.equal((await loginFrom('198.51.100.7', 'test-password-123')).status, 200);
     const preflight = await fetch(base + '/api/tasks', {
       method: 'OPTIONS',
       headers: {

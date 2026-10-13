@@ -22,6 +22,7 @@ import { apiError, describe, requestLanguage, serverError } from './messages.js'
 import { buildInfo } from './build-info.js';
 import { fetchOgp } from './ogp.js';
 import { androidRedirect, createPasskeys } from './passkeys.js';
+import { clientKey, rateLimiter } from './rate-limit.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -274,7 +275,7 @@ export const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/auth/login' && method === 'POST') {
         const b = await body(req);
-        return send(200, login(b.username, b.password));
+        return send(200, login(b.username, b.password, clientKey(req)));
       }
       if (p === '/api/auth/passkey/exchange' && method === 'POST')
         return send(200, passkeys.exchange(await body(req)));

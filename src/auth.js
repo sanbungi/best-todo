@@ -1,6 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { demoMode } from './demo.js';
 import { apiError } from './messages.js';
+import { rateLimiter } from './rate-limit.js';
 
 // The demo publishes its credentials, so they may be short and default to demo / demo.
 const username = process.env.AUTH_USERNAME || (demoMode ? 'demo' : '');
@@ -27,11 +28,11 @@ function sessionHoursToMs(value) {
 function prune(now = Date.now()) {
   for (const [key, expiry] of sessions) if (expiry <= now) sessions.delete(key);
 }
-let failures = 0;
-let blockedUntil = 0;
-export function login(name, secret) {
+// Failures are counted per client, so one client's wrong guesses do not lock out everyone else.
+const failures = rateLimiter({ limit: 10, windowMs: 15 * 60000, blockMs: 60000 });
+export function login(name, secret, client) {
   const now = Date.now();
-  if (now < blockedUntil) throw apiError(429, 'tooManyAttempts');
+  if (failures.blocked(client, now)) throw apiError(429, 'tooManyAttempts');
   const valid =
     typeof name === 'string' &&
     typeof secret === 'string' &&
@@ -39,14 +40,11 @@ export function login(name, secret) {
     timingSafeEqual(digest(name), digest(username)) &&
     timingSafeEqual(scryptSync(secret, salt, 64), passwordHash);
   if (!valid) {
-    // A shared lockout would let one visitor block everyone else from the public demo.
-    if (!demoMode && ++failures >= 10) {
-      blockedUntil = now + 60000;
-      failures = 0;
-    }
+    // The demo publishes its password, so there is nothing to guess.
+    if (!demoMode) failures.hit(client, now);
     throw apiError(401, 'badCredentials');
   }
-  failures = 0;
+  failures.reset(client);
   return issueSession();
 }
 // Password and passkey sign-ins end in the same kind of session.
