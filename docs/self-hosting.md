@@ -109,6 +109,7 @@ sequenceDiagram
 - 全訪問者が同じデータを共有します。永続ディレクトリは不要です。
 
 フロントエンドのURLに `?backend=<バックエンドのURL>` を付けると接続先が入力済みになるので、READMEなどにはこの形で載せると1クリックで試せます。
+リンクで指定された接続先をそのブラウザで初めて使うときは、ログイン画面に注意書きを表示し、デモの認証情報以外のパスワードを送る前に確認します。
 
 ```text
 https://todo-demo.example.com/?backend=https://api-demo.example.com

@@ -436,6 +436,36 @@ test(
       await page.getByRole('heading', { name: 'バックエンドにログイン', exact: true }).waitFor();
       assert.deepEqual(errors, []);
 
+      // A link naming a backend this browser has never used warns, and asks before the password
+      // goes there; one it has signed in to before does not.
+      const linked = await browser.newPage({
+        viewport: { width: 1280, height: 800 },
+        locale: 'ja-JP',
+      });
+      linked.setDefaultTimeout(10000);
+      linked.on('pageerror', (error) => errors.push(error.message));
+      await linked.goto(frontendUrl + '/?backend=' + encodeURIComponent(base));
+      await linked.getByRole('alert').filter({ hasText: base }).waitFor();
+      await linked.getByLabel('ユーザー名').fill('tester');
+      await linked.getByLabel('パスワード').fill('test-password-123');
+      const dialogs = [];
+      linked.on('dialog', (dialog) => {
+        dialogs.push(dialog.message());
+        return dialogs.length === 1 ? dialog.dismiss() : dialog.accept();
+      });
+      await linked.getByRole('button', { name: 'ログイン', exact: true }).click();
+      await linked.waitForTimeout(300);
+      assert.equal(await linked.locator('.sidebar').count(), 0);
+      await linked.getByRole('button', { name: 'ログイン', exact: true }).click();
+      await linked.getByRole('heading', { name: 'マイタスク', exact: true }).waitFor();
+      assert.equal(dialogs.length, 2);
+      assert.match(dialogs[0], new RegExp(base.replace(/\./g, '\\.')));
+      await linked.close();
+      await page.goto(frontendUrl + '/?backend=' + encodeURIComponent(base));
+      await page.getByRole('heading', { name: 'バックエンドにログイン', exact: true }).waitFor();
+      assert.equal(await page.locator('.backend-warning').isHidden(), true);
+      assert.deepEqual(errors, []);
+
       // An English browser starts in English; the choice can be changed and is remembered.
       const en = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
       en.setDefaultTimeout(10000);

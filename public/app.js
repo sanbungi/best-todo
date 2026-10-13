@@ -85,7 +85,21 @@ function savedLogin() {
 }
 const initialLogin = savedLogin();
 // A shared link like ?backend=https://api.example.com pre-fills the login form.
-let backend = initialLogin.backend || new URLSearchParams(location.search).get('backend') || '';
+const linkBackend = new URLSearchParams(location.search).get('backend') || '';
+let backend = initialLogin.backend || linkBackend;
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+};
+// Anyone can share a link naming their own server, so until this browser has signed in there
+// the login form warns, and asks before sending any password but a demo's published one.
+const unfamiliarLink = (origin) =>
+  !!origin &&
+  origin === originOf(linkBackend) &&
+  !savedBackends().some((item) => item.origin === origin);
 let token = initialLogin.token || '';
 // Public demo backends (DEMO_MODE) publish their credentials and next reset time.
 let demo = null;
@@ -343,7 +357,9 @@ function showLogin() {
   demoChecked = false;
   clearTimeout(demoTimer);
   $('#app').innerHTML =
-    `<form id="login-form" class="login-form stack-form">${languagePicker('login-language')}<h1>${tr('loginTitle')}</h1>${savedBackendList()}<label>${tr('backendUrl')}<input class="control" name="backend" type="url" inputmode="url" placeholder="https://api.example.com" value="${esc(backend)}" required autocomplete="url"></label><label>${tr('username')}<input class="control" name="username" autocomplete="username" required></label><label>${tr('password')}<input class="control" name="password" type="password" autocomplete="current-password" required></label><button class="save" type="submit">${tr('login')}</button>${passkeysAvailable() ? `<div class="login-divider"><span>${tr('or')}</span></div><button type="button" class="btn passkey-login" data-passkey-login>🔑 ${tr('passkeyLogin')}</button>` : ''}<p class="field-hint">${tr('loginHint')}</p><p class="demo-hint" hidden></p></form>`;
+    `<form id="login-form" class="login-form stack-form">${languagePicker('login-language')}<h1>${tr('loginTitle')}</h1>${savedBackendList()}<label>${tr('backendUrl')}<input class="control" name="backend" type="url" inputmode="url" placeholder="https://api.example.com" value="${esc(backend)}" required autocomplete="url"></label><p class="backend-warning" role="alert" hidden></p><label>${tr('username')}<input class="control" name="username" autocomplete="username" required></label><label>${tr('password')}<input class="control" name="password" type="password" autocomplete="current-password" required></label><button class="save" type="submit">${tr('login')}</button>${passkeysAvailable() ? `<div class="login-divider"><span>${tr('or')}</span></div><button type="button" class="btn passkey-login" data-passkey-login>🔑 ${tr('passkeyLogin')}</button>` : ''}<p class="field-hint">${tr('loginHint')}</p><p class="demo-hint" hidden></p></form>`;
+  // The demo password filled in for the current server, which is safe to send anywhere.
+  let demoPassword = null;
   const fillDemo = async () => {
     const form = $('#login-form');
     let origin;
@@ -356,11 +372,21 @@ function showLogin() {
     if (!info || form !== $('#login-form') || new URL(form.backend.value).origin !== origin) return;
     form.username.value ||= info.username;
     form.password.value ||= info.password;
+    demoPassword = { origin, password: info.password };
     const hint = form.querySelector('.demo-hint');
     hint.textContent = tr('demoHint', info);
     hint.hidden = false;
   };
+  const warnLinked = () => {
+    const form = $('#login-form');
+    const origin = originOf(form.backend.value);
+    const warning = form.querySelector('.backend-warning');
+    warning.hidden = !unfamiliarLink(origin);
+    warning.textContent = warning.hidden ? '' : tr('linkedBackendWarning', { host: origin });
+  };
   $('#login-form').backend.onchange = fillDemo;
+  $('#login-form').backend.oninput = warnLinked;
+  warnLinked();
   $('#login-form [data-language]').onchange = (event) => {
     // Re-render in the new language without losing what was typed.
     const { backend: url, username, password } = $('#login-form').elements;
@@ -369,6 +395,7 @@ function showLogin() {
     showLogin();
     const fields = $('#login-form').elements;
     [fields.backend.value, fields.username.value, fields.password.value] = typed;
+    fields.backend.oninput();
     $('#login-language').focus();
   };
   if (backend) fillDemo();
@@ -384,6 +411,7 @@ function showLogin() {
     (button) =>
       (button.onclick = () => {
         form.backend.value = button.dataset.savedBackend;
+        form.backend.oninput();
         fillDemo();
         form.username.focus();
       }),
@@ -400,6 +428,7 @@ function showLogin() {
         const typed = form.backend.value;
         showLogin();
         $('#login-form').backend.value = typed;
+        $('#login-form').backend.oninput();
       }),
   );
   if ($('[data-passkey-login]'))
@@ -418,7 +447,16 @@ function showLogin() {
     const form = event.currentTarget;
     run(async () => {
       const values = new FormData(form);
-      backend = backendFromInput(values.get('backend'));
+      const origin = backendFromInput(values.get('backend'));
+      const isDemoPassword =
+        demoPassword?.origin === origin && demoPassword.password === values.get('password');
+      if (
+        unfamiliarLink(origin) &&
+        !isDemoPassword &&
+        !confirm(tr('confirmLinkedBackend', { host: origin }))
+      )
+        return;
+      backend = origin;
       const result = await api('/auth/login', 'POST', {
         username: values.get('username'),
         password: values.get('password'),

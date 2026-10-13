@@ -1439,6 +1439,12 @@ dialog {
   border: 1px solid var(--accent);
   border-radius: 8px;
 }
+.login-form .backend-warning {
+  margin-top: -8px;
+  padding: 10px 12px;
+  border: 1px solid #e6a19c;
+  border-radius: 8px;
+}
 .demo-banner {
   margin: -16px 24px 16px;
   padding: 6px 10px;

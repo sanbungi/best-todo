@@ -89,6 +89,10 @@ const ja = {
   demoHint:
     'デモ環境です。ユーザー名「{username}」・パスワード「{password}」でログインできます。データは全員で共有され、定期的に初期状態へ戻ります。',
   originRequired: '接続先のオリジンURLを指定してください',
+  linkedBackendWarning:
+    'この接続先（{host}）はリンクで指定されたもので、このブラウザではまだ使ったことがありません。信頼できるサーバーか確認してからログインしてください。',
+  confirmLinkedBackend:
+    '{host} にユーザー名とパスワードを送信します。リンクで指定された、初めての接続先です。信頼できるサーバーですか？',
   httpsRequired: 'HTTPSの接続先を指定してください',
   entryDeleted: '{kind}を削除しました',
   undo: '元に戻す',
@@ -329,6 +333,10 @@ const en = {
   demoHint:
     'This is a demo. Sign in with username “{username}” and password “{password}”. Data is shared with everyone and reset periodically.',
   originRequired: 'Enter the origin URL of your backend',
+  linkedBackendWarning:
+    'This backend ({host}) was set by the link you opened, and this browser has not used it before. Make sure you trust it before signing in.',
+  confirmLinkedBackend:
+    'Your username and password will be sent to {host}, a backend set by a link that this browser has not used before. Do you trust this server?',
   httpsRequired: 'Use an HTTPS backend',
   entryDeleted: ({ kind }) => `${kind} deleted`,
   undo: 'Undo',
