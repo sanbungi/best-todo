@@ -105,6 +105,7 @@ sequenceDiagram
 - 認証情報の既定は `demo` / `demo` です（`AUTH_USERNAME` / `AUTH_PASSWORD` で変更可、12文字の制限なし）。ログイン失敗による待機制限はかかりません。
 - `GET /api/demo`（認証不要）が認証情報と次回リセット時刻を返します。ログイン画面はこれを使って認証情報を自動入力し、ログイン後はリセット時刻を表示します。
 - セッション設定の変更・他セッションのログアウトはできません（403）。リスト50件・項目1000件を超える追加は拒否します。
+- リンクカード（`/api/ogp`）は訪問者ごとに1分30回までです（超えると429）。プロキシの後ろでは `TRUST_PROXY=true` を設定しないと全訪問者で共有されます。
 - 全訪問者が同じデータを共有します。永続ディレクトリは不要です。
 
 フロントエンドのURLに `?backend=<バックエンドのURL>` を付けると接続先が入力済みになるので、READMEなどにはこの形で載せると1クリックで試せます。
@@ -118,7 +119,7 @@ https://todo-demo.example.com/?backend=https://api-demo.example.com
 1. `todo-backend` / `todo-frontend` の2アプリを作成。
 2. Container HTTP Portをバックエンド `3000`、フロントエンド `8080` に設定。
 3. バックエンドに永続ディレクトリ `/data` を追加（Named Volume推奨）。ホストディレクトリを使う場合はUID 1000に書き込み権限を付与。
-4. バックエンドの環境変数に `AUTH_USERNAME`、`AUTH_PASSWORD`、`CORS_ORIGINS=https://todo.example.com` を設定。
+4. バックエンドの環境変数に `AUTH_USERNAME`、`AUTH_PASSWORD`、`CORS_ORIGINS=https://todo.example.com`、`TRUST_PROXY=true` を設定。
 5. 両アプリにドメインを設定し、HTTPSを有効化・強制。利用者はフロントエンド画面で `https://api.example.com` にログイン。
 6. 各アプリのDeploymentで[イメージ名](#コンテナイメージ)を指定してデプロイ。非公開GHCRの場合はCapRoverにGHCRレジストリ認証（read:packagesを持つ資格情報）を設定します。
 

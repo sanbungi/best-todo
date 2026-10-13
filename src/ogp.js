@@ -165,6 +165,21 @@ export function parseOgp(html, pageUrl) {
   };
 }
 
+// A few fetches at a time; more wait their turn rather than piling up open connections.
+const maxActive = 4;
+let active = 0;
+const waiting = [];
+async function limited(task) {
+  while (active >= maxActive) await new Promise((resolve) => waiting.push(resolve));
+  active++;
+  try {
+    return await task();
+  } finally {
+    active--;
+    waiting.shift()?.();
+  }
+}
+
 const cache = new Map();
 const cacheMs = 6 * 60 * 60 * 1000;
 async function load(url, lang) {
@@ -183,7 +198,7 @@ export async function fetchOgp(raw, lang) {
   const key = url.href;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < cacheMs) return hit.value;
-  const value = load(url, lang).catch(() => ({
+  const value = limited(() => load(url, lang)).catch(() => ({
     url: key,
     title: '',
     description: '',

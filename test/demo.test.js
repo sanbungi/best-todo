@@ -82,6 +82,10 @@ test('DEMO_MODE seeds on startup, publishes credentials and restricts shared set
     await req('/auth/session', 'PATCH', { sessionTtlHours: 1 }, 403);
     await req('/auth/sessions/revoke', 'POST', {}, 403);
     assert.equal((await req('/auth/session')).sessionTtlHours, 24);
+    // Anyone can sign in, so link cards are rate limited per visitor.
+    const card = '/ogp?url=' + encodeURIComponent('http://127.0.0.1/');
+    for (let i = 0; i < 30; i++) await req(card);
+    await req(card, 'GET', undefined, 429);
 
     const added = await req('/tasks', 'POST', { listId: 'ideas', title: '落書き' }, 201);
     await req('/lists/seed-work', 'DELETE');

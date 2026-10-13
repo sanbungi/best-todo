@@ -237,6 +237,8 @@ function demoQuota(table, adding = 1) {
   if (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n + adding > demoLimits[table])
     fail(403, 'demoLimit');
 }
+// The demo's password is public, so link cards would let anyone make this server fetch pages.
+const demoOgp = rateLimiter({ limit: 30, windowMs: 60000 });
 function listExists(id) {
   if (!db.prepare('SELECT id FROM lists WHERE id=?').get(id)) fail(404, 'listNotFound');
 }
@@ -343,6 +345,11 @@ export const server = http.createServer(async (req, res) => {
         return res.end(image.data);
       }
       if (p === '/api/ogp' && method === 'GET') {
+        if (demoMode) {
+          const client = clientKey(req);
+          if (demoOgp.blocked(client)) fail(429, 'tooManyAttempts');
+          demoOgp.hit(client);
+        }
         let target;
         try {
           target = new URL(url.searchParams.get('url'));
