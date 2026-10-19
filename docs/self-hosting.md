@@ -30,19 +30,20 @@ flowchart LR
 
 ## 環境変数
 
-| 対象    | 名前                 | 内容                                                                                                                         |
-| ------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 両方    | `HOST`               | 待受アドレス。ローカル既定 `127.0.0.1`、Docker既定 `0.0.0.0`                                                                 |
-| 両方    | `PORT`               | バックエンド既定 `3000`、フロントエンド既定 `8080`                                                                           |
-| Backend | `DATA_DIR`           | SQLite保存先。既定 `./data`、Dockerでは `/data`                                                                              |
-| Backend | `AUTH_USERNAME`      | **必須**。単一ユーザーの名前                                                                                                 |
-| Backend | `AUTH_PASSWORD`      | **必須**。12文字以上。本番では十分長いランダム値を使用                                                                       |
-| Backend | `CORS_ORIGINS`       | 許可するフロントエンドのオリジンをカンマ区切りで指定。末尾スラッシュなし。既定はブラウザからのクロスオリジン接続を許可しない |
-| Backend | `SEED_DATA`          | `true`のときのみ開発サンプルを投入。既定は無効。productionでは使用不可                                                       |
-| Backend | `NODE_ENV`           | 本番では `production`（Dockerで設定済み）                                                                                    |
-| Backend | `DEMO_MODE`          | `true`で公開デモ環境として起動。[デモ環境](#デモ環境を公開する)を参照                                                        |
-| Backend | `DEMO_RESET_MINUTES` | デモデータのリセット間隔（分）。1〜1440、既定 `60`                                                                           |
-| Backend | `OGP_ALLOW_PRIVATE`  | `true`でリンクカードのOGP取得にプライベートアドレスへの接続を許可。社内サイトのカードが必要なときだけ設定                    |
+| 対象    | 名前                 | 内容                                                                                                                                                               |
+| ------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 両方    | `HOST`               | 待受アドレス。ローカル既定 `127.0.0.1`、Docker既定 `0.0.0.0`                                                                                                       |
+| 両方    | `PORT`               | バックエンド既定 `3000`、フロントエンド既定 `8080`                                                                                                                 |
+| Backend | `DATA_DIR`           | SQLite保存先。既定 `./data`、Dockerでは `/data`                                                                                                                    |
+| Backend | `AUTH_USERNAME`      | **必須**。単一ユーザーの名前                                                                                                                                       |
+| Backend | `AUTH_PASSWORD`      | **必須**。12文字以上。本番では十分長いランダム値を使用                                                                                                             |
+| Backend | `CORS_ORIGINS`       | 許可するフロントエンドのオリジンをカンマ区切りで指定。末尾スラッシュなし。既定はブラウザからのクロスオリジン接続を許可しない                                       |
+| Backend | `SEED_DATA`          | `true`のときのみ開発サンプルを投入。既定は無効。productionでは使用不可                                                                                             |
+| Backend | `NODE_ENV`           | 本番では `production`（Dockerで設定済み）                                                                                                                          |
+| Backend | `DEMO_MODE`          | `true`で公開デモ環境として起動。[デモ環境](#デモ環境を公開する)を参照                                                                                              |
+| Backend | `DEMO_RESET_MINUTES` | デモデータのリセット間隔（分）。1〜1440、既定 `60`                                                                                                                 |
+| Backend | `PASSKEY_ORIGIN`     | パスキーを結び付けるバックエンドの公開URL（例: `https://api.example.com`）。既定はリクエストの `X-Forwarded-Proto` と `Host` から判定。[パスキー](#パスキー)を参照 |
+| Backend | `OGP_ALLOW_PRIVATE`  | `true`でリンクカードのOGP取得にプライベートアドレスへの接続を許可。社内サイトのカードが必要なときだけ設定                                                          |
 
 ### CORS_ORIGINS に追加するオリジン
 
@@ -65,6 +66,31 @@ CORS_ORIGINS=https://todo.example.com,http://127.0.0.1:17880,https://todo.local
 - ユーザー登録画面はありません。起動時に環境変数から1ユーザーを設定し、パスワードはメモリ内でscryptハッシュとして照合します。変更にはバックエンド再起動が必要です。パスワードは保存しません。
 - ログインするとBearerトークンを発行します（有効期間の既定は24時間。「サーバー管理」画面で変更可能）。トークンはブラウザのsessionStorage、セッションはサーバーのメモリ内に保存され、ログアウト・期限切れ・サーバー再起動で無効になります。
 - ログイン失敗10回でサーバー全体に60秒の待機制限がかかります。
+
+### パスキー
+
+「サーバー管理」→「パスキー」から登録すると、パスワードの代わりに指紋・顔認証、画面ロック、スマートフォン、セキュリティキーでログインできます。Web・デスクトップ・Androidのどれからでも使えます。
+
+```mermaid
+sequenceDiagram
+  participant app as アプリ（Web / Electron / Android）
+  participant page as バックエンドの /passkey ページ
+  participant api as Backend API
+  app->>app: verifier を生成し、そのハッシュ（code_challenge）を作る
+  app->>page: ブラウザで開く（code_challenge, redirect_uri, state）
+  page->>api: パスキーで本人確認（WebAuthn）
+  api-->>page: 使い捨てのログインコード
+  page->>app: redirect_uri に戻る（code, state）
+  app->>api: POST /api/auth/passkey/exchange（code, verifier）
+  api-->>app: Bearer トークン
+```
+
+- パスキーは**バックエンドのドメイン**（例: `api.example.com`）に保存されます。アプリの画面はそれぞれ別のオリジン（`127.0.0.1:17880`、`todo.local` など）で動くため、パスキーの作成・利用はバックエンドが配信する `/passkey` ページで行い、結果を使い捨てのコードでアプリに返します（OAuthのPKCEと同じ仕組み）。
+- Web版は同じタブで移動して戻ります。デスクトップ版・Android版は既定のブラウザで開くので、ブラウザやOSのパスワードマネージャー、スマートフォンでのQRコード認証などがそのまま使えます。戻り先は、デスクトップ版がループバックの `http://127.0.0.1:17880/passkey-callback`、Android版が `com.besttodo.android://passkey` です。
+- 戻り先として許可するのは `CORS_ORIGINS` のオリジンとAndroidアプリだけです。コードは2分で失効し、一度しか使えず、アプリだけが持つverifierがないと交換できません。
+- バックエンドは**HTTPSのドメイン名**で公開してください。IPアドレスや、localhost以外のHTTPではブラウザがパスキーを使わせません。
+- パスキーはドメインに結び付くため、バックエンドのドメインを変えると登録し直しが必要です。リバースプロキシが `X-Forwarded-Proto` を渡さない場合や、内部のホスト名が届く場合は `PASSKEY_ORIGIN` で公開URLを指定してください。
+- パスキーはユーザー確認（生体認証・PINなど）付きのものだけを受け付けます。登録は20件まで、デモ環境では登録・削除できません。パスワードでのログインもこれまでどおり使えます。
 
 ## データ
 

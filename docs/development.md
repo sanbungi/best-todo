@@ -80,6 +80,8 @@ npm run dev:desktop   # public/ の保存で自動再読み込みする開発モ
 
 ローカルAPIに接続する場合は、バックエンドの `CORS_ORIGINS` に `http://127.0.0.1:17880` を追加して `npm run dev` を起動し、ログイン画面で `http://127.0.0.1:3000` と `.env` の認証情報を入力します。
 
+パスキーを試す場合は、Backend URLを `http://localhost:3000` にします（`127.0.0.1` のようなIPアドレスではパスキーを作れません）。E2Eテスト（`test/passkey-e2e.test.js`）はChromeの仮想認証器で登録からログインまでを確認します。
+
 - `dev:desktop` では `public/` の保存で自動再読み込みします（未保存の入力は失われます）。Electron本体や配信処理を変更した場合は再起動します。
 - Web版とElectron版で `src/frontend-server.js` の静的配信処理を共用しています。`public/` 内のサブディレクトリや画像も配信できます。
 
@@ -100,6 +102,7 @@ DESKTOP_EXECUTABLE=dist/linux-unpacked/best-todo npm run test:desktop
 
 - 配布版にはビルド時点の `public/` を同梱します。画面更新の配布には再ビルド・再インストールが必要です。遠隔での画面更新や自動アップデートは実装していません。
 - コード署名は未設定なので、配布先ではSmartScreenの警告が出ることがあります。`data/`、`.env`、APIサーバーは同梱しません。認証トークンはWeb版と同じsessionStorageで、アプリ終了後は再ログインします。
+- パスキーは既定のブラウザで開き、ブラウザが `http://127.0.0.1:17880/passkey-callback` に戻ってきた結果をIPCで画面に渡します（[仕組み](self-hosting.md#パスキー)）。
 - ループバックの固定ポート17880だけで画面を配信します。ポート競合時はエラーを表示して終了し、既存のサーバーは読み込みません。多重起動は既存ウィンドウを表示します。
 - Node.js連携は無効、sandbox/contextIsolationは有効。外部ページへの移動・新規ウィンドウ・権限要求は禁止しています。メニューはAltで表示できます。
 
@@ -114,6 +117,7 @@ cd android
 - ビルド時に `public/` を `android/app/src/main/assets/public` へコピーします。
 - アプリ内のフロントエンドOriginは `https://todo.local` です。
 - `usesCleartextTraffic=false`、WebViewもmixed content禁止です。本番バックエンドはHTTPSで指定してください。
+- パスキーは既定のブラウザで開き、`com.besttodo.android://passkey` のリンクでアプリに戻ります（`launchMode="singleTask"`）。
 - バージョンは `package.json` の `version` から決まります（versionCodeは `major*10000+minor*100+patch`）。
 - release APKは環境変数 `ANDROID_KEYSTORE_FILE` などでkeystoreを指定するとその鍵で署名され、未指定の場合はdebug鍵で署名されます。
 - Android Studioで `android/` を開いてビルドすることもできます（初回はAndroid Gradle Plugin等のダウンロードにネット接続が必要）。

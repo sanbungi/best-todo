@@ -54,6 +54,9 @@ const state = {
   saving: false,
   sessionSettings: null,
   loadingSessionSettings: false,
+  // Passkeys registered on the server; null until the settings page loads them.
+  passkeys: null,
+  loadingPasskeys: false,
   // Version info from the desktop or Android app shell; null in a plain browser.
   appInfo: null,
   checkingUpdates: false,
@@ -145,7 +148,7 @@ function clearLogin() {
   localStorage.removeItem(authStorageKey);
   sessionStorage.removeItem('token');
 }
-const serverProfileKey = () => 'serverProfile:' + backend;
+const serverProfileKey = (origin = backend) => 'serverProfile:' + origin;
 function backendOrigin() {
   try {
     return new URL(backend).origin;
@@ -153,35 +156,161 @@ function backendOrigin() {
     return backend;
   }
 }
-function defaultServerName() {
+function defaultServerName(origin = backend) {
   try {
-    return new URL(backend).hostname.replace(/^www\./, '') || tr('defaultWorkspace');
+    return new URL(origin).hostname.replace(/^www\./, '') || tr('defaultWorkspace');
   } catch {
     return tr('defaultWorkspace');
   }
 }
-function defaultServerLogo() {
-  const name = defaultServerName();
+function defaultServerLogo(origin = backend) {
+  const name = defaultServerName(origin);
   const parts = name.split(/[^a-zA-Z0-9一-龠ぁ-んァ-ヶ]+/).filter(Boolean);
   const logo = (
     parts.length > 1 ? parts.map((p) => p[0]).join('') : name.slice(0, 2)
   ).toUpperCase();
   return logo.slice(0, 2) || 'ME';
 }
-function serverProfile() {
+function serverProfile(origin = backend) {
   try {
     return {
-      name: defaultServerName(),
-      logo: defaultServerLogo(),
+      name: defaultServerName(origin),
+      logo: defaultServerLogo(origin),
       ...JSON.parse(
-        localStorage.getItem(serverProfileKey()) ||
-          sessionStorage.getItem(serverProfileKey()) ||
+        localStorage.getItem(serverProfileKey(origin)) ||
+          sessionStorage.getItem(serverProfileKey(origin)) ||
           '{}',
       ),
     };
   } catch {
-    return { name: defaultServerName(), logo: defaultServerLogo() };
+    return { name: defaultServerName(origin), logo: defaultServerLogo(origin) };
   }
+}
+// Backends signed in to from this device, newest first, so switching needs no typing.
+// passkey marks the ones this device has used a passkey with, which get a one-tap button.
+const savedBackendsKey = 'savedBackends';
+function savedBackends() {
+  try {
+    const list = JSON.parse(localStorage.getItem(savedBackendsKey) || '[]');
+    return Array.isArray(list) ? list.filter((item) => typeof item?.origin === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function rememberBackend(origin, changes = {}) {
+  const list = savedBackends();
+  const previous = list.find((item) => item.origin === origin);
+  const next = [
+    { ...previous, origin, ...changes, lastUsedAt: new Date().toISOString() },
+    ...list.filter((item) => item.origin !== origin),
+  ].slice(0, 10);
+  try {
+    localStorage.setItem(savedBackendsKey, JSON.stringify(next));
+  } catch {}
+}
+function forgetBackend(origin) {
+  try {
+    localStorage.setItem(
+      savedBackendsKey,
+      JSON.stringify(savedBackends().filter((item) => item.origin !== origin)),
+    );
+  } catch {}
+}
+function savedBackendList() {
+  const list = savedBackends();
+  if (!list.length) return '';
+  return `<section class="saved-backends" aria-labelledby="saved-backends-title"><h2 id="saved-backends-title">${tr('savedBackends')}</h2><ul>${list
+    .map((item) => {
+      const profile = serverProfile(item.origin);
+      return `<li><button type="button" class="saved-backend" data-saved-backend="${esc(item.origin)}"><span class="avatar">${esc(profile.logo)}</span><span><strong>${esc(profile.name)}</strong><small>${esc(item.origin)}</small></span></button>${item.passkey && passkeysAvailable() ? `<button type="button" class="icon-button" data-saved-passkey="${esc(item.origin)}" title="${esc(tr('passkeyLoginTo', { name: profile.name }))}" aria-label="${esc(tr('passkeyLoginTo', { name: profile.name }))}">🔑</button>` : ''}<button type="button" class="icon-button" data-forget-backend="${esc(item.origin)}" title="${tr('forgetBackend')}" aria-label="${esc(tr('forgetBackendNamed', { name: profile.name }))}">×</button></li>`;
+    })
+    .join('')}</ul></section>`;
+}
+// Passkeys belong to the backend's domain, so the backend's own page runs the ceremony and
+// sends back a one-time code that only this app can redeem, like OAuth with PKCE. The desktop
+// app and Android open that page in the system browser, where passkey managers live.
+const passkeyPendingKey = 'passkeyPending';
+const passkeyPendingMs = 10 * 60 * 1000;
+const base64url = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+const randomCode = (size) => base64url(crypto.getRandomValues(new Uint8Array(size)));
+const passkeysAvailable = () => !!globalThis.crypto?.subtle;
+function passkeyReturnUrl() {
+  if (window.bestTodoDesktop) return location.origin + '/passkey-callback';
+  if (window.AndroidApp?.openPasskey) return 'com.besttodo.android://passkey';
+  return location.origin + location.pathname;
+}
+async function startPasskey(origin, mode, ticket) {
+  const verifier = randomCode(32);
+  const returnState = randomCode(16);
+  const challenge = base64url(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+  );
+  localStorage.setItem(
+    passkeyPendingKey,
+    JSON.stringify({ backend: origin, mode, verifier, state: returnState, createdAt: Date.now() }),
+  );
+  const url = new URL('/passkey', origin);
+  url.search = new URLSearchParams({
+    mode,
+    redirect_uri: passkeyReturnUrl(),
+    state: returnState,
+    lang: language(),
+    ...(mode === 'login' ? { code_challenge: challenge } : { ticket }),
+  });
+  if (window.AndroidApp?.openPasskey) window.AndroidApp.openPasskey(url.href);
+  // The desktop window hands http(s) pages to the system browser.
+  else if (window.bestTodoDesktop) window.open(url.href);
+  else location.assign(url.href);
+  if (window.AndroidApp?.openPasskey || window.bestTodoDesktop) toast(tr('passkeyContinue'));
+}
+// What the passkey page sent back: a login code, a registration notice, or a cancellation.
+async function finishPasskey(result) {
+  let pending = null;
+  try {
+    pending = JSON.parse(localStorage.getItem(passkeyPendingKey) || 'null');
+  } catch {}
+  if (!pending || pending.state !== result.passkey_state) return;
+  localStorage.removeItem(passkeyPendingKey);
+  if (Date.now() - pending.createdAt > passkeyPendingMs) throw Error(tr('passkeyExpired'));
+  if (result.passkey_error) return toast(tr('passkeyCancelled'));
+  if (pending.mode === 'register') {
+    if (result.passkey_result !== 'registered') return;
+    rememberBackend(pending.backend, { passkey: true });
+    state.passkeys = null;
+    if (token && backend === pending.backend) {
+      state.view = 'server';
+      // On the web the page has just reloaded, and refresh() renders once the data is in.
+      if ($('.sidebar')) render();
+    }
+    return toast(tr('passkeyAdded'));
+  }
+  if (!result.passkey_code) return;
+  backend = pending.backend;
+  token = '';
+  const session = await api('/auth/passkey/exchange', 'POST', {
+    code: result.passkey_code,
+    verifier: pending.verifier,
+  });
+  token = session.token;
+  saveLogin(session.expiresAt);
+  rememberBackend(backend, { passkey: true });
+  state.doc = docHash();
+  await refresh();
+}
+const passkeyParams = ['passkey_state', 'passkey_code', 'passkey_result', 'passkey_error'];
+// The web app gets the result as query parameters on its own URL; drop them from history.
+function takePasskeyReturn() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('passkey_state')) return null;
+  const result = Object.fromEntries(passkeyParams.map((key) => [key, params.get(key) || '']));
+  for (const key of passkeyParams) params.delete(key);
+  const query = params.toString();
+  history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
+  return result;
 }
 function languagePicker(id) {
   return `<label class="language-picker" for="${id}"><span>${tr('language')}</span><select id="${id}" class="control" data-language>${Object.entries(
@@ -209,11 +338,12 @@ function showLogin() {
   serverInfo = null;
   clearMediaCache();
   state.sessionSettings = null;
+  state.passkeys = null;
   demo = null;
   demoChecked = false;
   clearTimeout(demoTimer);
   $('#app').innerHTML =
-    `<form id="login-form" class="login-form stack-form">${languagePicker('login-language')}<h1>${tr('loginTitle')}</h1><label>${tr('backendUrl')}<input class="control" name="backend" type="url" inputmode="url" placeholder="https://api.example.com" value="${esc(backend)}" required autocomplete="url"></label><label>${tr('username')}<input class="control" name="username" autocomplete="username" required></label><label>${tr('password')}<input class="control" name="password" type="password" autocomplete="current-password" required></label><button class="save" type="submit">${tr('login')}</button><p class="field-hint">${tr('loginHint')}</p><p class="demo-hint" hidden></p></form>`;
+    `<form id="login-form" class="login-form stack-form">${languagePicker('login-language')}<h1>${tr('loginTitle')}</h1>${savedBackendList()}<label>${tr('backendUrl')}<input class="control" name="backend" type="url" inputmode="url" placeholder="https://api.example.com" value="${esc(backend)}" required autocomplete="url"></label><label>${tr('username')}<input class="control" name="username" autocomplete="username" required></label><label>${tr('password')}<input class="control" name="password" type="password" autocomplete="current-password" required></label><button class="save" type="submit">${tr('login')}</button>${passkeysAvailable() ? `<div class="login-divider"><span>${tr('or')}</span></div><button type="button" class="btn passkey-login" data-passkey-login>🔑 ${tr('passkeyLogin')}</button>` : ''}<p class="field-hint">${tr('loginHint')}</p><p class="demo-hint" hidden></p></form>`;
   const fillDemo = async () => {
     const form = $('#login-form');
     let origin;
@@ -242,40 +372,86 @@ function showLogin() {
     $('#login-language').focus();
   };
   if (backend) fillDemo();
-  $('#login-form').onsubmit = (event) => {
+  const passkeyLogin = (origin) =>
+    run(async () => {
+      const info = await fetchServerInfo(origin);
+      if (!info.features?.includes('passkey')) throw Error(tr('passkeyUnsupportedServer'));
+      backend = origin;
+      await startPasskey(origin, 'login');
+    });
+  const form = $('#login-form');
+  form.querySelectorAll('[data-saved-backend]').forEach(
+    (button) =>
+      (button.onclick = () => {
+        form.backend.value = button.dataset.savedBackend;
+        fillDemo();
+        form.username.focus();
+      }),
+  );
+  form
+    .querySelectorAll('[data-saved-passkey]')
+    .forEach((button) => (button.onclick = () => passkeyLogin(button.dataset.savedPasskey)));
+  form.querySelectorAll('[data-forget-backend]').forEach(
+    (button) =>
+      (button.onclick = () => {
+        const origin = button.dataset.forgetBackend;
+        if (!confirm(tr('confirmForgetBackend', { name: serverProfile(origin).name }))) return;
+        forgetBackend(origin);
+        const typed = form.backend.value;
+        showLogin();
+        $('#login-form').backend.value = typed;
+      }),
+  );
+  if ($('[data-passkey-login]'))
+    $('[data-passkey-login]').onclick = () => {
+      if (!form.backend.reportValidity()) return;
+      let origin;
+      try {
+        origin = backendFromInput(form.backend.value);
+      } catch (error) {
+        return toast(error.message);
+      }
+      passkeyLogin(origin);
+    };
+  form.onsubmit = (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     run(async () => {
       const values = new FormData(form);
-      const url = new URL(values.get('backend'));
-      if (
-        !['http:', 'https:'].includes(url.protocol) ||
-        url.username ||
-        url.password ||
-        url.pathname !== '/' ||
-        url.search ||
-        url.hash
-      )
-        throw Error(tr('originRequired'));
-      if (
-        location.protocol === 'https:' &&
-        url.protocol !== 'https:' &&
-        !window.AndroidDev?.allowInsecureBackend()
-      )
-        throw Error(tr('httpsRequired'));
-      backend = url.origin;
+      backend = backendFromInput(values.get('backend'));
       const result = await api('/auth/login', 'POST', {
         username: values.get('username'),
         password: values.get('password'),
       });
       token = result.token;
       saveLogin(result.expiresAt);
+      rememberBackend(backend);
       form.reset();
       // A shared #doc/<id> link opens that document once signed in.
       state.doc = docHash();
       await refresh();
     });
   };
+}
+// The login form takes a bare origin, and an HTTPS page may only talk to an HTTPS backend.
+function backendFromInput(value) {
+  const url = new URL(value);
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  )
+    throw Error(tr('originRequired'));
+  if (
+    location.protocol === 'https:' &&
+    url.protocol !== 'https:' &&
+    !window.AndroidDev?.allowInsecureBackend()
+  )
+    throw Error(tr('httpsRequired'));
+  return url.origin;
 }
 async function api(path, method = 'GET', data) {
   const r = await fetch(backend + '/api' + path, {
@@ -1695,6 +1871,25 @@ function serverSettings() {
     demo ? tr('demoSessionsDescription') : tr('sessionsDescription'),
     `<dl class="info-list"><div><dt>${tr('activeSessions')}</dt><dd>${session ? tr('sessionCount', { n: session.activeSessions }) : tr('fetching')}</dd></div><div><dt>${tr('sessionExpires')}</dt><dd>${esc(expires)}</dd></div></dl><form id="session-form" class="panel-form"><label class="field-narrow">${tr('sessionTtl')}<span class="input-unit"><input class="control" name="sessionTtlHours" type="number" min="1" max="8760" step="1" value="${esc(String(session?.sessionTtlHours ?? 24))}" required ${demo ? 'disabled' : ''}><span>${tr('hours')}</span></span></label><div class="panel-actions"><button class="save" type="submit" ${demo ? 'disabled' : ''}>${tr('save')}</button><button type="button" class="btn btn-danger" data-revoke-sessions ${demo ? 'disabled' : ''}>${tr('revokeSessions')}</button></div></form>`,
   );
+  const formatDate = (value) => new Date(value).toLocaleString(dateLocale());
+  const passkeyPanel = serverSupports('passkey')
+    ? panel(
+        tr('passkeys'),
+        demo ? tr('demoPasskeysDescription') : tr('passkeysDescription'),
+        `${
+          !state.passkeys
+            ? `<p class="field-hint">${tr('fetching')}</p>`
+            : state.passkeys.length
+              ? `<ul class="passkey-list">${state.passkeys
+                  .map(
+                    (key) =>
+                      `<li><div><strong>🔑 ${esc(key.name)}</strong><small>${esc(tr('passkeyCreated', { date: formatDate(key.createdAt) }))} · ${esc(key.lastUsedAt ? tr('passkeyLastUsed', { date: formatDate(key.lastUsedAt) }) : tr('passkeyNeverUsed'))}${key.rpId !== new URL(backend).hostname ? ` · ${esc(key.rpId)}` : ''}</small></div><button type="button" class="btn btn-danger" data-delete-passkey="${esc(key.id)}" aria-label="${esc(tr('deletePasskeyNamed', { name: key.name }))}" ${demo ? 'disabled' : ''}>${tr('delete')}</button></li>`,
+                  )
+                  .join('')}</ul>`
+              : `<p class="field-hint">${tr('noPasskeys')}</p>`
+        }${passkeysAvailable() ? '' : `<p class="panel-warning" role="note">${tr('passkeysNeedSecurePage')}</p>`}<div class="panel-actions"><button type="button" class="btn" data-add-passkey ${demo || !passkeysAvailable() ? 'disabled' : ''}>${tr('addPasskey')}</button></div>`,
+      )
+    : '';
   const data = panel(
     tr('data'),
     tr('dataDescription'),
@@ -1721,7 +1916,7 @@ function serverSettings() {
         `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
       )
     : '';
-  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${versions}${connection}${sessions}${data}</div></main>`;
+  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${versions}${connection}${passkeyPanel}${sessions}${data}</div></main>`;
 }
 // The server forgets the session at expiresAt; go to the login form then instead of failing later.
 function sessionExpired() {
@@ -2147,6 +2342,39 @@ function bind() {
         }
       });
     }
+    if (serverSupports('passkey') && !state.passkeys && !state.loadingPasskeys) {
+      state.loadingPasskeys = true;
+      run(async () => {
+        try {
+          state.passkeys = await api('/auth/passkeys');
+        } catch (error) {
+          // Show an empty list rather than asking again on every render.
+          state.passkeys = [];
+          throw error;
+        } finally {
+          state.loadingPasskeys = false;
+          if (state.view === 'server') render();
+        }
+      });
+    }
+    if ($('[data-add-passkey]'))
+      $('[data-add-passkey]').onclick = () =>
+        run(async () => {
+          const { ticket } = await api('/auth/passkeys/ticket', 'POST', {});
+          await startPasskey(backend, 'register', ticket);
+        });
+    document.querySelectorAll('[data-delete-passkey]').forEach(
+      (button) =>
+        (button.onclick = () =>
+          run(async () => {
+            const key = state.passkeys.find((item) => item.id === button.dataset.deletePasskey);
+            if (!key || !confirm(tr('confirmDeletePasskey', { name: key.name }))) return;
+            await api('/auth/passkeys/' + encodeURIComponent(key.id), 'DELETE');
+            state.passkeys = await api('/auth/passkeys');
+            render();
+            toast(tr('passkeyDeleted'));
+          })),
+    );
     $('[data-mobile]').onclick = () => {
       state.mobile = !state.mobile;
       render();
@@ -2484,8 +2712,17 @@ appShell
   })
   .catch(() => {});
 if (token && backend) {
+  rememberBackend(backend);
   refresh().catch((error) => {
     showLogin();
     toast(error.message);
   });
 } else showLogin();
+// The passkey page answers through the web app's URL, the desktop app's loopback page or the
+// Android app's link, depending on where it was opened from.
+const passkeyReturn = takePasskeyReturn();
+if (passkeyReturn) run(() => finishPasskey(passkeyReturn));
+window.bestTodoDesktop?.onPasskeyResult?.((result) => run(() => finishPasskey(result)));
+window.bestTodoPasskeyResult = (result) => run(() => finishPasskey(result));
+const androidPasskey = window.AndroidApp?.takePasskeyResult?.();
+if (androidPasskey) run(() => finishPasskey(JSON.parse(androidPasskey)));

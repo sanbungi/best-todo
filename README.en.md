@@ -25,6 +25,7 @@ Manage to-do tasks, memos, tables and documents in a single list.
 - **Tasks** — steps, due dates, notes, importance, today's plan
 - **Documents** — Notion-style Markdown linked to your tasks
 - **Sync across devices** — Web, Windows, Linux and Android
+- **Passkey sign-in** — use your fingerprint, face or phone; saved servers switch in one tap
 - **Lightweight self-hosting** — Node.js + SQLite, Docker ready
 - **CSV import / export** — your data is always portable
 

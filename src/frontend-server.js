@@ -17,11 +17,27 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
-// Both the browser server and Electron serve the same public/ tree.
-export function createFrontendServer() {
+const passkeyDone = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Best ToDo</title><body style="font:16px/1.6 system-ui,sans-serif;background:#1c1c1c;color:#f2f2f2;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px;text-align:center"><p>✓ Best ToDo に戻りました。このタブは閉じてかまいません。<br>Back in Best ToDo. You can close this tab.</p>`;
+
+// Both the browser server and Electron serve the same public/ tree. Electron also passes
+// onPasskey: the system browser lands on /passkey-callback after a passkey sign-in, and the
+// result goes to the app window instead of this tab.
+export function createFrontendServer({ onPasskey } = {}) {
   return http.createServer(async (req, res) => {
     try {
-      const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+      const url = new URL(req.url, 'http://localhost');
+      if (onPasskey && url.pathname === '/passkey-callback' && req.method === 'GET') {
+        const keys = ['passkey_state', 'passkey_code', 'passkey_result', 'passkey_error'];
+        onPasskey(Object.fromEntries(keys.map((key) => [key, url.searchParams.get(key) || ''])));
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+          'Referrer-Policy': 'no-referrer',
+        });
+        return res.end(passkeyDone);
+      }
+      const pathname = decodeURIComponent(url.pathname);
       const name = pathname === '/' ? 'index.html' : pathname.slice(1);
       const filename = path.resolve(publicDir, name);
       const relative = path.relative(publicDir, filename);

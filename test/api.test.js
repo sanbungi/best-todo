@@ -133,7 +133,7 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     await req('/tasks', 'POST', { kind: 'memo', listId: l.id, note: '' }, 400);
     // Documents: named on creation, body kept exactly as typed, longer limit than notes.
     const health = await (await fetch(base + '/api/health')).json();
-    assert.deepEqual(health.features, ['doc', 'images', 'ogp']);
+    assert.deepEqual(health.features, ['doc', 'images', 'ogp', 'passkey']);
     // The settings page shows which build the server runs.
     assert.match(health.version, /\S/);
     assert.match(health.commit, /^[0-9a-f]{40}$/);
