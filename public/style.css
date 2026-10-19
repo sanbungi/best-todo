@@ -2905,3 +2905,113 @@ main.doc-main {
     display: none;
   }
 }
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #a3a3a3;
+}
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid #3b3b3b;
+}
+.login-form .passkey-login {
+  width: 100%;
+}
+.saved-backends h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #c8c8c8;
+}
+.saved-backends ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-backends li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.saved-backend {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #3b3b3b;
+  border-radius: 10px;
+  background: #1f1f1f;
+  color: inherit;
+  text-align: left;
+}
+.saved-backend:hover {
+  background: #2a2a2a;
+}
+.saved-backend .avatar {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.saved-backend > span:last-child {
+  min-width: 0;
+}
+.saved-backend strong,
+.saved-backend small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-backend strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.saved-backend small {
+  font-size: 12px;
+  color: #9a9a9a;
+}
+.passkey-list {
+  display: grid;
+  gap: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.passkey-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+.passkey-list li + li {
+  border-top: 1px solid #303030;
+}
+.passkey-list li > div {
+  min-width: 0;
+}
+.passkey-list strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.passkey-list small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #a3a3a3;
+}
+.passkey-list .btn {
+  flex-shrink: 0;
+}

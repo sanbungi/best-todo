@@ -226,7 +226,15 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('desktop:check-updates', (event) =>
         fromApp(event) ? checkForUpdatesManually(text) : { status: 'unsupported' },
       );
-      server = createFrontendServer();
+      server = createFrontendServer({
+        onPasskey: (result) => {
+          if (!window || window.isDestroyed()) return;
+          window.webContents.send('desktop:passkey', result);
+          if (window.isMinimized()) window.restore();
+          window.show();
+          window.focus();
+        },
+      });
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(17880, '127.0.0.1', resolve);

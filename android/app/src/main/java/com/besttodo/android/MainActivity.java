@@ -47,6 +47,8 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> fileChooserCallback;
+    // ブラウザでのパスキー操作中にアプリが終了していた場合、起動後に画面が取りに来るまで持っておく
+    private volatile String pendingPasskeyResult;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -90,7 +92,17 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(root);
+        pendingPasskeyResult = PasskeyReturn.toJson(getIntent().getDataString());
         webView.loadUrl(AssetPaths.APP_ORIGIN + "/index.html");
+    }
+
+    /** パスキーのページから com.besttodo.android://passkey で戻ってきたとき（singleTask）。 */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String json = PasskeyReturn.toJson(intent.getDataString());
+        if (json == null || webView == null) return;
+        webView.evaluateJavascript("window.bestTodoPasskeyResult?.(" + json + ")", null);
     }
 
     @Override
@@ -192,6 +204,28 @@ public class MainActivity extends Activity {
         public String info() {
             String version = currentVersion();
             return "{\"version\":\"" + (version == null ? "" : version) + "\",\"updates\":true}";
+        }
+
+        /** パスキーは接続先のドメインに属するため、パスキー管理機能のあるブラウザで接続先のページを開く。 */
+        @JavascriptInterface
+        public void openPasskey(String url) {
+            Uri uri = Uri.parse(url);
+            if (!"https".equals(uri.getScheme()) && !("http".equals(uri.getScheme()) && isDebuggable()))
+                return;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (ActivityNotFoundException ignored) {
+                    // ブラウザが無い端末では何もしない
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String takePasskeyResult() {
+            String json = pendingPasskeyResult;
+            pendingPasskeyResult = null;
+            return json;
         }
 
         @JavascriptInterface

@@ -26,10 +26,11 @@ test(
       await page.getByRole('button', { name: /^(ログイン|Sign in)$/ }).waitFor();
       assert.equal(new URL(page.url()).origin, 'http://127.0.0.1:17880');
       assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
-      // The preload exposes only version info and the manual update check.
+      // The preload exposes only version info, the manual update check and passkey results.
       assert.deepEqual(await page.evaluate(() => Object.keys(window.bestTodoDesktop).sort()), [
         'checkForUpdates',
         'info',
+        'onPasskeyResult',
       ]);
       const info = await page.evaluate(() => window.bestTodoDesktop.info());
       assert.match(info.version, /^\d+\.\d+\.\d+/);

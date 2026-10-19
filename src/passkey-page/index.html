@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Best ToDo</title>
+    <link rel="stylesheet" href="/passkey/page.css" />
+  </head>
+  <body>
+    <main class="card">
+      <p class="brand">✓ Best ToDo</p>
+      <h1 data-text="title"></h1>
+      <p class="site"><span data-text="server"></span> <strong data-site></strong></p>
+      <p class="lead" data-text="lead"></p>
+      <label class="name" hidden>
+        <span data-text="nameLabel"></span>
+        <input name="name" maxlength="80" autocomplete="off" />
+      </label>
+      <button type="button" class="primary" data-start></button>
+      <p class="status" role="status" aria-live="polite"></p>
+      <a class="back" data-back hidden></a>
+      <p class="return" data-return hidden></p>
+    </main>
+    <script type="module" src="/passkey/page.js"></script>
+  </body>
+</html>

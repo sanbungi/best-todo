@@ -7,6 +7,7 @@ const username = process.env.AUTH_USERNAME || (demoMode ? 'demo' : '');
 const password = process.env.AUTH_PASSWORD || (demoMode ? 'demo' : '');
 if (!username || !password || (!demoMode && password.length < 12))
   throw new Error('AUTH_USERNAME and AUTH_PASSWORD (at least 12 characters) are required');
+export const accountName = username;
 export const demoCredentials = demoMode ? { username, password } : null;
 const salt = randomBytes(16);
 const passwordHash = scryptSync(password, salt, 64);
@@ -46,6 +47,11 @@ export function login(name, secret) {
     throw apiError(401, 'badCredentials');
   }
   failures = 0;
+  return issueSession();
+}
+// Password and passkey sign-ins end in the same kind of session.
+export function issueSession() {
+  const now = Date.now();
   prune(now);
   if (sessions.size >= 100) sessions.delete(sessions.keys().next().value);
   const token = randomBytes(32).toString('hex');

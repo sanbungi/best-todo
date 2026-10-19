@@ -47,3 +47,27 @@ test('shared frontend serves source files with security headers and rejects priv
   assert.match(build.commit, /^[0-9a-f]{40}$/);
   assert.equal(await (await fetch(origin, { method: 'HEAD' })).text(), '');
 });
+
+test('desktop frontend hands the passkey callback to the app and keeps it off the web build', async (t) => {
+  const received = [];
+  const desktop = createFrontendServer({ onPasskey: (result) => received.push(result) });
+  const web = createFrontendServer();
+  for (const server of [desktop, web]) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+  }
+  t.after(() => {
+    for (const server of [desktop, web]) {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+  const callback = '/passkey-callback?passkey_code=abc&passkey_state=xyz&extra=1';
+  const response = await fetch(`http://127.0.0.1:${desktop.address().port}${callback}`);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Best ToDo/);
+  assert.deepEqual(received, [
+    { passkey_state: 'xyz', passkey_code: 'abc', passkey_result: '', passkey_error: '' },
+  ]);
+  assert.equal((await fetch(`http://127.0.0.1:${web.address().port}${callback}`)).status, 404);
+});

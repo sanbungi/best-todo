@@ -1,8 +1,10 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
 import {
+  accountName,
+  issueSession,
   login,
   authorize,
   logout,
@@ -19,6 +21,7 @@ import { entryKind, entryCells, noteLimit, completable } from './entry-validatio
 import { apiError, describe, requestLanguage, serverError } from './messages.js';
 import { buildInfo } from './build-info.js';
 import { fetchOgp } from './ogp.js';
+import { androidRedirect, createPasskeys } from './passkeys.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -84,6 +87,68 @@ const allowedOrigins = (process.env.CORS_ORIGINS || '')
     }
   });
 db.exec('UPDATE tasks SET sortOrder=rowid WHERE sortOrder=0');
+// The WebAuthn user handle is random and kept, so passkeys survive a username change.
+db.prepare('INSERT OR IGNORE INTO settings VALUES (?, ?)').run(
+  'passkeyUserHandle',
+  randomBytes(16).toString('base64url'),
+);
+const passkeys = createPasskeys(db, {
+  username: accountName,
+  userHandle: db.prepare('SELECT value FROM settings WHERE key=?').get('passkeyUserHandle').value,
+  issueSession,
+});
+const passkeyPage = Object.fromEntries(
+  ['index.html', 'page.js', 'page.css'].map((name) => [
+    name,
+    readFileSync(path.join(root, 'src', 'passkey-page', name)),
+  ]),
+);
+const passkeyPageTypes = {
+  'index.html': 'text/html; charset=utf-8',
+  'page.js': 'text/javascript; charset=utf-8',
+  'page.css': 'text/css; charset=utf-8',
+};
+// Passkeys are bound to the address people reach the backend at. Behind a proxy that is
+// taken from X-Forwarded-Proto and Host unless PASSKEY_ORIGIN pins it.
+function passkeySite(req) {
+  let origin;
+  try {
+    if (process.env.PASSKEY_ORIGIN) origin = new URL(process.env.PASSKEY_ORIGIN).origin;
+    else {
+      const proto =
+        String(req.headers['x-forwarded-proto'] || '')
+          .split(',')[0]
+          .trim() || (req.socket.encrypted ? 'https' : 'http');
+      origin = new URL(`${proto}://${req.headers.host}`).origin;
+    }
+  } catch {
+    fail(400, 'passkeyFailed');
+  }
+  return { origin, rpId: new URL(origin).hostname };
+}
+// Only the app's own pages may receive a login code: the configured frontend origins, and the
+// Android app's scheme.
+function passkeyReturn(redirectUri, state) {
+  if (typeof state !== 'string' || !/^[\w-]{16,100}$/.test(state)) fail(400, 'passkeyRedirect');
+  let url;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    fail(400, 'passkeyRedirect');
+  }
+  const web =
+    ['http:', 'https:'].includes(url.protocol) &&
+    allowedOrigins.includes(url.origin) &&
+    !url.username &&
+    !url.password;
+  if ((!web && url.href !== androidRedirect) || url.hash) fail(400, 'passkeyRedirect');
+  return (params) => {
+    const target = new URL(url);
+    for (const [key, value] of Object.entries({ ...params, passkey_state: state }))
+      target.searchParams.set(key, value);
+    return target.href;
+  };
+}
 const decode = (row) =>
   row && {
     ...row,
@@ -202,7 +267,7 @@ export const server = http.createServer(async (req, res) => {
         return res.end();
       }
       if (p === '/api/health' && method === 'GET')
-        return send(200, { status: 'ok', features: ['doc', 'images', 'ogp'], ...build });
+        return send(200, { status: 'ok', features: ['doc', 'images', 'ogp', 'passkey'], ...build });
       if (p === '/api/demo' && method === 'GET') {
         if (!demoMode) fail(404, 'apiNotFound');
         return send(200, { ...demoCredentials, nextResetAt: nextDemoResetAt() });
@@ -211,6 +276,8 @@ export const server = http.createServer(async (req, res) => {
         const b = await body(req);
         return send(200, login(b.username, b.password));
       }
+      if (p === '/api/auth/passkey/exchange' && method === 'POST')
+        return send(200, passkeys.exchange(await body(req)));
       const token = authorize(req);
       if (p === '/api/auth/logout' && method === 'POST') {
         logout(token);
@@ -235,6 +302,17 @@ export const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/auth/sessions/revoke' && method === 'POST')
         return send(200, revokeSessions(token));
+      if (p === '/api/auth/passkeys' && method === 'GET') return send(200, passkeys.list());
+      if (p === '/api/auth/passkeys/ticket' && method === 'POST') {
+        if (demoMode) fail(403, 'passkeyDemo');
+        return send(200, passkeys.ticket());
+      }
+      const pk = p.match(/^\/api\/auth\/passkeys\/([\w-]+)$/);
+      if (pk && method === 'DELETE') {
+        if (demoMode) fail(403, 'passkeyDemo');
+        passkeys.remove(pk[1]);
+        return send(200, { deleted: true });
+      }
       if (p === '/api/images' && method === 'POST') {
         const data = await rawBody(req, imageBytes);
         const type = imageTypes.find(([, matches]) => matches(data))?.[0];
@@ -564,6 +642,7 @@ export const server = http.createServer(async (req, res) => {
       }
       fail(404, 'apiNotFound');
     }
+    if (p.startsWith('/passkey')) return await passkeyRoute(req, res, url, send);
     fail(404, 'apiNotFound');
   } catch (error) {
     if (!error.status) console.error(error);
@@ -573,6 +652,41 @@ export const server = http.createServer(async (req, res) => {
     });
   }
 });
+// The sign-in page for passkeys lives on the backend's origin; see src/passkeys.js.
+async function passkeyRoute(req, res, url, send) {
+  const p = url.pathname;
+  const file = p === '/passkey' ? 'index.html' : p.match(/^\/passkey\/(page\.(?:js|css))$/)?.[1];
+  if (file && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': passkeyPageTypes[file],
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy':
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      'Referrer-Policy': 'no-referrer',
+    });
+    return res.end(passkeyPage[file]);
+  }
+  if (req.method !== 'POST' || !['/passkey/options', '/passkey/verify'].includes(p))
+    fail(404, 'apiNotFound');
+  const site = passkeySite(req);
+  // Only the page above may run a ceremony; browsers always send Origin on a POST.
+  if (req.headers.origin !== site.origin) fail(403, 'originNotAllowed');
+  const b = await body(req, 50000);
+  if (b.mode === 'register' && demoMode) fail(403, 'passkeyDemo');
+  const back = passkeyReturn(b.redirectUri, b.state);
+  if (p === '/passkey/options')
+    return send(200, {
+      publicKey: passkeys.options(b, site),
+      cancelUrl: back({ passkey_error: 'cancelled' }),
+    });
+  if (b.mode === 'register') {
+    passkeys.register(b, site);
+    return send(200, { redirect: back({ passkey_result: 'registered' }) });
+  }
+  if (b.mode !== 'login') fail(400, 'passkeyFailed');
+  return send(200, { redirect: back({ passkey_code: passkeys.authenticate(b, site) }) });
+}
 server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () =>
   console.log(`To Do: http://${process.env.HOST || '127.0.0.1'}:${server.address().port}`),
 );
