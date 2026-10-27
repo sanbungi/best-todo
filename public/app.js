@@ -8,6 +8,8 @@ import {
   orderedLists,
   formatDue,
 } from './task-utils.js';
+import { createVault, unlockVault, unlockWithRecovery, changeSecret } from './vault.js';
+import { createPrivateStore } from './private-store.js';
 import { t as tr, languages, language, setLanguage, initLanguage, dateLocale } from './i18n.js';
 import {
   renderLines,
@@ -57,6 +59,9 @@ const state = {
   // Passkeys registered on the server; null until the settings page loads them.
   passkeys: null,
   loadingPasskeys: false,
+  // The encrypted keyring for private lists: undefined until fetched, null when never set up.
+  vault: undefined,
+  loadingVault: false,
   // Version info from the desktop or Android app shell; null in a plain browser.
   appInfo: null,
   checkingUpdates: false,
@@ -64,6 +69,93 @@ const state = {
   clientBuild: undefined,
   checkedServerInfo: false,
 };
+// Private lists: decrypted only in this tab, and locked again after a while without input.
+const privateStore = createPrivateStore(remoteApi);
+const privateIdleMinutes = 5;
+let privateTimer = null;
+function touchPrivate() {
+  if (!privateStore.unlocked) return;
+  clearTimeout(privateTimer);
+  privateTimer = setTimeout(() => {
+    lockPrivate();
+    toast(tr('privateAutoLocked'));
+  }, privateIdleMinutes * 60000);
+}
+for (const type of ['pointerdown', 'keydown'])
+  addEventListener(type, touchPrivate, { capture: true, passive: true });
+function lockPrivate(redraw = true) {
+  clearTimeout(privateTimer);
+  if (!privateStore.unlocked) return;
+  privateStore.lock();
+  state.lists = state.lists.filter((l) => !l.private);
+  const listIds = new Set(state.lists.map((l) => l.id));
+  state.tasks = state.tasks.filter((t) => listIds.has(t.listId));
+  const kept = (id) => state.tasks.some((t) => t.id === id);
+  if (state.selected && !kept(state.selected)) {
+    state.selected = null;
+    state.draft = null;
+  }
+  if (state.doc && !kept(state.doc)) {
+    state.doc = null;
+    state.docDraft = null;
+  }
+  if (state.view !== 'server' && !listIds.has(state.view))
+    state.view = state.lists[0]?.id || 'server';
+  if (redraw) render();
+}
+async function openPrivate(key) {
+  await privateStore.unlock(key);
+  touchPrivate();
+  await refresh();
+}
+// Errors from the crypto code carry a key to translate.
+const translated = (promise) =>
+  promise.catch((error) => {
+    throw error.key ? Error(tr(error.key)) : error;
+  });
+function downloadText(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+// The recovery key is shown once; the file is offered right away and from the dialog.
+function showRecoveryKey(recoveryKey) {
+  const save = () =>
+    downloadText(
+      'best-todo-recovery-key.txt',
+      tr('recoveryFile', {
+        key: recoveryKey,
+        backend: backendOrigin(),
+        date: new Date().toLocaleString(dateLocale()),
+      }),
+    );
+  save();
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'recovery-dialog';
+    d.innerHTML = `<form method="dialog" class="stack-form"><h2>${tr('recoveryKeyTitle')}</h2><p>${tr('recoveryKeyDescription')}</p><code class="recovery-key">${esc(recoveryKey)}</code><div class="field-actions"><button type="button" class="btn" data-save-recovery>${tr('downloadRecoveryKey')}</button><button class="save" type="submit">${tr('recoveryKeySaved')}</button></div></form>`;
+    document.body.append(d);
+    d.querySelector('[data-save-recovery]').onclick = save;
+    d.onclose = () => {
+      d.remove();
+      resolve();
+    };
+    d.showModal();
+  });
+}
+// Only the keyring and proofs go to the server, never the recovery key or the data key.
+async function vaultPut({ keyring, passwordCheck, recoveryCheck, auth }) {
+  state.vault = await api('/vault', 'PUT', {
+    keyring,
+    passwordCheck,
+    recoveryCheck,
+    auth,
+    version: state.vault?.version ?? 0,
+  });
+}
 const authStorageKey = 'backendLogin';
 function savedLogin() {
   try {
@@ -339,6 +431,8 @@ function showLogin() {
   clearMediaCache();
   state.sessionSettings = null;
   state.passkeys = null;
+  lockPrivate(false);
+  state.vault = undefined;
   demo = null;
   demoChecked = false;
   clearTimeout(demoTimer);
@@ -453,7 +547,19 @@ function backendFromInput(value) {
     throw Error(tr('httpsRequired'));
   return url.origin;
 }
+// Private lists are answered by the encrypted store; everything else goes to the backend.
 async function api(path, method = 'GET', data) {
+  try {
+    if (path === '/images' && [state.doc, state.selected].some(privateStore.ownsTask))
+      throw Object.assign(Error(), { key: 'privateImage' });
+    const local = privateStore.route(path, method, data);
+    if (local) return await local;
+    return privateStore.merge(path, method, await remoteApi(path, method, data));
+  } catch (error) {
+    throw error.key ? Error(tr(error.key)) : error;
+  }
+}
+async function remoteApi(path, method = 'GET', data) {
   const r = await fetch(backend + '/api' + path, {
     method,
     credentials: 'omit',
@@ -1850,6 +1956,19 @@ const updateMessages = {
 };
 const panel = (title, description, body) =>
   `<section class="server-panel"><div class="panel-head"><h2>${title}</h2><p>${description}</p></div>${body}</section>`;
+const passwordField = (name, label, autocomplete) =>
+  `<label>${label}<input class="control" type="password" name="${name}" minlength="8" maxlength="200" autocomplete="${autocomplete}" required></label>`;
+function privateBody() {
+  if (demo) return `<p class="field-hint">${tr('vaultDemo')}</p>`;
+  if (state.vault === undefined) return `<p class="field-hint">${tr('fetching')}</p>`;
+  if (!state.vault)
+    return `<form id="vault-setup" class="panel-form">${passwordField('password', tr('newPassword'), 'new-password')}${passwordField('confirm', tr('confirmPassword'), 'new-password')}<p class="field-hint">${tr('recoveryKeyNotice')}</p><div class="panel-actions"><button class="save" type="submit">${tr('setPrivatePassword')}</button></div></form>`;
+  const change = (recovery) =>
+    `<form id="${recovery ? 'vault-recover' : 'vault-change'}" class="panel-form">${recovery ? `<label>${tr('recoveryKey')}<input class="control" name="current" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>` : passwordField('current', tr('currentPassword'), 'current-password')}${passwordField('password', tr('newPassword'), 'new-password')}${passwordField('confirm', tr('confirmPassword'), 'new-password')}<div class="panel-actions"><button class="save" type="submit">${tr('changePassword')}</button></div></form>`;
+  if (!privateStore.unlocked)
+    return `<form id="vault-unlock" class="panel-form">${passwordField('password', tr('privatePassword'), 'current-password')}<div class="panel-actions"><button class="save" type="submit">${tr('showPrivateLists')}</button></div></form><details class="format-help"><summary>${tr('forgotPrivatePassword')}</summary><p>${tr('recoverDescription')}</p>${change(true)}</details>`;
+  return `<div class="panel-actions"><button type="button" class="btn" disabled>${tr('privateListsShown')}</button><button type="button" class="btn" data-lock-private>🔒 ${tr('lockPrivate')}</button><button type="button" class="btn" data-new-private-list>＋ ${tr('newPrivateList')}</button></div><p class="field-hint">${tr('privateAutoLock', { n: privateIdleMinutes })}</p><details class="format-help"><summary>${tr('changePrivatePassword')}</summary>${change(false)}</details>`;
+}
 function serverSettings() {
   const profile = serverProfile();
   const session = state.sessionSettings;
@@ -1861,6 +1980,9 @@ function serverSettings() {
     tr('workspaceDescription'),
     `<div class="server-preview"><div class="avatar">${esc(profile.logo)}</div><div><strong>${esc(profile.name)}</strong><small>${esc(backendOrigin())}</small></div></div><form id="server-form" class="panel-form"><div class="field-row"><label>${tr('workspaceName')}<input class="control" name="name" maxlength="80" value="${esc(profile.name)}" required autocomplete="organization"></label><label class="field-narrow">${tr('logoText')}<input class="control" name="logo" maxlength="2" value="${esc(profile.logo)}" required autocapitalize="characters"></label></div><div class="panel-actions"><button class="save" type="submit">${tr('save')}</button><button type="button" class="btn" data-reset-server>${tr('resetDefault')}</button></div></form>`,
   );
+  const privatePanel = serverSupports('vault')
+    ? panel(tr('privateLists'), tr('privateListsDescription'), privateBody())
+    : '';
   const connection = panel(
     tr('connection'),
     tr('connectionDescription'),
@@ -1916,7 +2038,7 @@ function serverSettings() {
         `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
       )
     : '';
-  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${display}${appPanel}${versions}${connection}${passkeyPanel}${sessions}${data}</div></main>`;
+  return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${privatePanel}${display}${appPanel}${versions}${connection}${passkeyPanel}${sessions}${data}</div></main>`;
 }
 // The server forgets the session at expiresAt; go to the login form then instead of failing later.
 function sessionExpired() {
@@ -2040,20 +2162,27 @@ function renderAll() {
             .map(nav)
             .join('')}<div class="divider"></div>`
         : ''
-    }<div class="list-caption">${tr('myLists')} <span>${state.lists.filter((l) => !l.pinned).length}</span></div>${sidebarLists
-      .filter((l) => !l.pinned)
+    }<div class="list-caption">${tr('myLists')} <span>${state.lists.filter((l) => !l.pinned && !l.private).length}</span></div>${sidebarLists
+      .filter((l) => !l.pinned && !l.private)
       .map(nav)
-      .join(
-        '',
-      )}</nav><button class="new-list" data-new-list>＋ <span>${tr('newList')}</span></button><button class="server-tab ${isServer ? 'active' : ''}" data-view="server"><span class="nav-icon server">⚙</span><span>${tr('serverSettings')}</span></button></aside>${state.mobile || selected ? `<div class="scrim ${state.mobile ? 'for-sidebar' : 'for-detail'}" data-scrim></div>` : ''}${mainHtml}${selected ? detail(selected) : ''}<dialog id="list-dialog"><form id="list-form" class="stack-form"><h2 id="dialog-title"></h2><label for="list-name">${tr('listName')}</label><input id="list-name" class="control" name="name" maxlength="100" required autocomplete="off"><div class="field-actions"><button type="button" class="btn" data-cancel>${tr('cancel')}</button><button class="save" type="submit">${tr('save')}</button></div></form></dialog>`;
+      .join('')}${
+      privateStore.unlocked
+        ? `<div class="divider"></div><div class="list-caption private-caption">${tr('privateLists')} <button type="button" class="icon-button" data-lock-private title="${tr('lockPrivate')}" aria-label="${tr('lockPrivate')}">🔒</button></div>${sidebarLists
+            .filter((l) => !l.pinned && l.private)
+            .map(nav)
+            .join(
+              '',
+            )}<button class="new-list" data-new-private-list>＋ <span>${tr('newPrivateList')}</span></button>`
+        : ''
+    }</nav><button class="new-list" data-new-list>＋ <span>${tr('newList')}</span></button><button class="server-tab ${isServer ? 'active' : ''}" data-view="server"><span class="nav-icon server">⚙</span><span>${tr('serverSettings')}</span></button></aside>${state.mobile || selected ? `<div class="scrim ${state.mobile ? 'for-sidebar' : 'for-detail'}" data-scrim></div>` : ''}${mainHtml}${selected ? detail(selected) : ''}<dialog id="list-dialog"><form id="list-form" class="stack-form"><h2 id="dialog-title"></h2><label for="list-name">${tr('listName')}</label><input id="list-name" class="control" name="name" maxlength="100" required autocomplete="off"><div class="field-actions"><button type="button" class="btn" data-cancel>${tr('cancel')}</button><button class="save" type="submit">${tr('save')}</button></div></form></dialog>`;
   if ($('#sort')) $('#sort').value = state.sort;
   bind();
 }
-function listDialog(list = null, appearance = false) {
+function listDialog(list = null, appearance = false, secret = false) {
   const d = $('#list-dialog');
   const form = $('#list-form');
   $('#dialog-title').textContent = tr(
-    appearance ? 'iconAndColor' : list ? 'renameList' : 'newList',
+    appearance ? 'iconAndColor' : list ? 'renameList' : secret ? 'newPrivateList' : 'newList',
   );
   $('#list-name').value = list?.name || '';
   form.querySelector('.appearance-fields')?.remove();
@@ -2091,7 +2220,7 @@ function listDialog(list = null, appearance = false) {
   $('[data-cancel]').onclick = () => d.close();
   form.onsubmit = (event) => {
     event.preventDefault();
-    const data = { name: $('#list-name').value };
+    const data = { name: $('#list-name').value, ...(secret ? { private: true } : {}) };
     if (!list && form.elements.todayList.checked) {
       data.listDate = today();
       data.name = data.listDate.replaceAll('-', '/');
@@ -2193,6 +2322,16 @@ function openListMenu(event, id) {
 function bindListMenus() {
   closeListMenu();
   $('[data-new-list]').onclick = () => listDialog();
+  document
+    .querySelectorAll('[data-new-private-list]')
+    .forEach((b) => (b.onclick = () => listDialog(null, false, true)));
+  document.querySelectorAll('[data-lock-private]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        lockPrivate();
+        toast(tr('privateLocked'));
+      }),
+  );
   if ($('[data-rename]'))
     $('[data-rename]').onclick = () => listDialog(state.lists.find((l) => l.id === state.view));
   if ($('[data-delete-list]'))
@@ -2212,12 +2351,63 @@ function bindListMenus() {
     .querySelectorAll('[data-list-options]')
     .forEach((b) => (b.onclick = (e) => openListMenu(e, b.dataset.listOptions)));
 }
+function bindVaultForms() {
+  const submit = (selector, action) => {
+    const form = $(selector);
+    if (!form) return;
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      if ('confirm' in values && values.confirm !== values.password)
+        return toast(tr('passwordMismatch'));
+      const button = form.querySelector('[type="submit"]');
+      button.disabled = true;
+      run(async () => {
+        try {
+          await action(values);
+        } catch (error) {
+          // Someone else changed the keyring: read it again before the next try.
+          if (error.message === tr('vaultChanged')) state.vault = undefined;
+          throw error;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    };
+  };
+  submit('#vault-setup', async ({ password }) => {
+    const created = await createVault(password);
+    await vaultPut(created);
+    await showRecoveryKey(created.recoveryKey);
+    await openPrivate(created.key);
+    toast(tr('privatePasswordSet'));
+  });
+  submit('#vault-unlock', async ({ password }) => {
+    const { key } = await translated(unlockVault(state.vault.keyring, password));
+    await openPrivate(key);
+  });
+  const change =
+    (recovery) =>
+    async ({ current, password }) => {
+      const changed = await translated(
+        changeSecret(state.vault.keyring, current, password, { recovery }),
+      );
+      await vaultPut(changed);
+      await showRecoveryKey(changed.recoveryKey);
+      if (!privateStore.unlocked) await openPrivate(changed.key);
+      else render();
+      toast(tr('privatePasswordChanged'));
+    };
+  submit('#vault-change', change(false));
+  submit('#vault-recover', change(true));
+}
 function bind() {
   bindListMenus();
   if ($('#csv-form')) {
     $('[data-export-csv]').onclick = () =>
       run(async () => {
-        const [lists, tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
+        // Private lists stay encrypted; the export holds only what the server can read.
+        const [lists, tasks] = await Promise.all([remoteApi('/lists'), remoteApi(tasksPath)]);
         const url = URL.createObjectURL(
           new Blob([exportCsv(lists, tasks)], { type: 'text/csv;charset=utf-8' }),
         );
@@ -2357,6 +2547,19 @@ function bind() {
         }
       });
     }
+    if (serverSupports('vault') && !demo && state.vault === undefined && !state.loadingVault) {
+      state.loadingVault = true;
+      run(async () => {
+        try {
+          const result = await api('/vault');
+          state.vault = result.keyring ? result : null;
+        } finally {
+          state.loadingVault = false;
+          if (state.view === 'server') render();
+        }
+      });
+    }
+    bindVaultForms();
     if ($('[data-add-passkey]'))
       $('[data-add-passkey]').onclick = () =>
         run(async () => {

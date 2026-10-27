@@ -47,6 +47,12 @@ const catalog = {
     passkeyExists: 'このパスキーはすでに登録されています',
     passkeyLimit: '登録できるパスキーは20件までです',
     passkeyDemo: 'デモ環境ではパスキーを登録・削除できません',
+    invalidKeyring: '鍵情報が不正です',
+    vaultNotSet: 'プライベートリストのパスワードが未設定です',
+    vaultChanged: '別の端末でパスワードが変更されました。もう一度やり直してください',
+    wrongSecret: 'パスワードまたはリカバリーキーが違います',
+    vaultDemo: 'デモ環境ではプライベートリストを使えません',
+    vaultFull: '保存できる暗号化データの上限に達しました',
   },
   en: {
     invalidField: 'Invalid {field}',
@@ -95,6 +101,12 @@ const catalog = {
     passkeyExists: 'This passkey is already registered',
     passkeyLimit: 'You can register up to 20 passkeys',
     passkeyDemo: 'Passkeys cannot be added or removed in the demo',
+    invalidKeyring: 'Invalid keyring',
+    vaultNotSet: 'No password has been set for private lists',
+    vaultChanged: 'The password was changed on another device. Please try again',
+    wrongSecret: 'Incorrect password or recovery key',
+    vaultDemo: 'Private lists are not available in the demo',
+    vaultFull: 'The limit for encrypted data has been reached',
   },
 };
 const fields = {
