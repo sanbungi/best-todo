@@ -1,0 +1,46 @@
+name: Release
+# タグをpushできない環境（ブラウザ・スマートフォン・Claude Codeなど）から、Actionsの画面で
+# リリースを始める。mainの最新commitにタグを付け、build.ymlをそのタグで実行する
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: リリースするバージョン（例 0.1.5。0.2.0-rc.1 のように - を含むとprerelease）
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  tag:
+    # 作業中のブランチから誤ってリリースしないよう、mainからの実行に限る
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag and start the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="${VERSION#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::バージョンは 1.2.3 または 1.2.3-rc.1 の形で指定してください: $VERSION"
+            exit 1
+          fi
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "::error::タグ $tag はすでにあります"
+            exit 1
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          # GITHUB_TOKEN で push したタグは他のworkflowを起動しないため、build.yml を明示的に実行する。
+          # タグをrefにして実行するので、build.yml はタグのpushと同じくGitHub Releaseまで作る
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
+          echo "$tag（${GITHUB_SHA::7}）を作成し、Build を開始しました: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/build.yml" >> "$GITHUB_STEP_SUMMARY"
