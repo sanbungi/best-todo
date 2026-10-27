@@ -23,6 +23,7 @@ import { buildInfo } from './build-info.js';
 import { fetchOgp } from './ogp.js';
 import { androidRedirect, createPasskeys } from './passkeys.js';
 import { clientKey, rateLimiter } from './rate-limit.js';
+import { createVault } from './vault.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -98,6 +99,7 @@ const passkeys = createPasskeys(db, {
   userHandle: db.prepare('SELECT value FROM settings WHERE key=?').get('passkeyUserHandle').value,
   issueSession,
 });
+const vaultRoute = createVault(db, { fail, body, demoMode });
 const passkeyPage = Object.fromEntries(
   ['index.html', 'page.js', 'page.css'].map((name) => [
     name,
@@ -263,14 +265,18 @@ export const server = http.createServer(async (req, res) => {
           'Access-Control-Allow-Headers',
           'Authorization, Content-Type, Accept-Language',
         );
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
       if (method === 'OPTIONS') {
         res.writeHead(204);
         return res.end();
       }
       if (p === '/api/health' && method === 'GET')
-        return send(200, { status: 'ok', features: ['doc', 'images', 'ogp', 'passkey'], ...build });
+        return send(200, {
+          status: 'ok',
+          features: ['doc', 'images', 'ogp', 'passkey', 'vault'],
+          ...build,
+        });
       if (p === '/api/demo' && method === 'GET') {
         if (!demoMode) fail(404, 'apiNotFound');
         return send(200, { ...demoCredentials, nextResetAt: nextDemoResetAt() });
@@ -286,6 +292,7 @@ export const server = http.createServer(async (req, res) => {
         logout(token);
         return send(200, { loggedOut: true });
       }
+      if (await vaultRoute(req, p, method, send)) return;
       if (p === '/api/auth/session' && method === 'GET') return send(200, sessionSettings(token));
       if (
         demoMode &&

@@ -1573,6 +1573,7 @@ textarea.control {
 }
 .stack-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .stack-form > label,
@@ -2935,6 +2936,7 @@ main.doc-main {
 }
 .saved-backends ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -3020,4 +3022,38 @@ main.doc-main {
 }
 .passkey-list .btn {
   flex-shrink: 0;
+}
+.private-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.private-caption .icon-button {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+}
+.recovery-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+.recovery-dialog p {
+  margin: 0;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.recovery-key {
+  display: block;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 1.6;
+  word-break: break-all;
+  user-select: all;
+}
+nav .new-list {
+  width: 100%;
+  padding: 10px 14px;
+  border-top: 0;
+  color: #c8c8c8;
 }

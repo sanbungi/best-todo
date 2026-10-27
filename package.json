@@ -75,8 +75,8 @@
     "dev:frontend": "node --watch src/frontend.js",
     "test": "npm run test:unit && npm run test:frontend && npm run test:api && npm run test:e2e",
     "test:unit": "node --test test/task-utils.test.js test/csv.test.js test/markdown.test.js test/ogp.test.js test/rate-limit.test.js",
-    "test:api": "node --test test/api.test.js test/media.test.js test/demo.test.js test/passkey.test.js",
-    "test:e2e": "node --test test/e2e.test.js test/passkey-e2e.test.js",
+    "test:api": "node --test test/api.test.js test/media.test.js test/demo.test.js test/passkey.test.js test/vault.test.js",
+    "test:e2e": "node --test test/e2e.test.js test/passkey-e2e.test.js test/private-e2e.test.js",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
