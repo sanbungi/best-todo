@@ -2147,7 +2147,15 @@ function render() {
     caret = [active.selectionStart, active.selectionEnd];
   } catch {}
   const scrolls = scrollAreas.map((s) => $(s)?.scrollTop);
+  // Settings load in the background; a password typed meanwhile must survive the redraw.
+  const typed = [...document.querySelectorAll('#app form[id^="vault-"] input')]
+    .filter((input) => input.value)
+    .map((input) => [input.form.id, input.name, input.value]);
   renderAll();
+  typed.forEach(([form, name, value]) => {
+    const input = document.querySelector(`#${form} [name="${name}"]`);
+    if (input) input.value = value;
+  });
   scrollAreas.forEach((s, i) => {
     if ($(s) && scrolls[i]) $(s).scrollTop = scrolls[i];
   });
@@ -2398,6 +2406,8 @@ function bindVaultForms() {
       const values = Object.fromEntries(new FormData(form));
       if ('confirm' in values && values.confirm !== values.password)
         return toast(tr('passwordMismatch'));
+      // Sent passwords are not kept for the next redraw to put back.
+      form.reset();
       const button = form.querySelector('[type="submit"]');
       button.disabled = true;
       run(async () => {
