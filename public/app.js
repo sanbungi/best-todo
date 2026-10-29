@@ -20,6 +20,7 @@ import {
   parseImageAlt,
   imageAlt,
 } from './markdown.js';
+import { voiceSupport, startVoice } from './voice.js';
 const $ = (s) => document.querySelector(s);
 initLanguage();
 const sorts = { manual: 'sortManual', created: 'sortCreated', due: 'sortDue', title: 'sortTitle' };
@@ -49,6 +50,8 @@ const state = {
   mode: 'task',
   mealAi: true,
   drafts: { task: '', memo: '', cells: ['', ''], doc: '' },
+  // The running voice session ({ stop }), null when idle.
+  voice: null,
   // The open document page (#doc/<id>) and its unsaved edits.
   doc: null,
   docDraft: null,
@@ -838,6 +841,11 @@ function composer() {
             ? `<input id="new-doc" name="title" placeholder="${tr('addDoc')}" autocomplete="off" maxlength="500" required aria-label="${tr('newDoc')}" enterkeyhint="done" value="${esc(state.drafts.doc)}">`
             : `<div class="cell-inputs">${cellInputs(state.drafts.cells, 'new')}</div>`;
   const available = Object.entries(modes).filter(([key]) => modeAvailable(key));
+  // The mic appends spoken words to the draft; only single-field modes get one.
+  const voice =
+    (mode === 'task' || mode === 'memo' || mode === 'doc') && voiceSupport()
+      ? `<button type="button" class="voice-button" data-voice aria-pressed="${!!state.voice}" aria-label="${tr('voiceInput')}" title="${tr('voiceInput')}">🎤</button>`
+      : '';
   return `<footer class="composer mode-${mode}"><div class="mode-switch modes-${available.length}" role="group" aria-label="${tr('inputMode')}">${available
     .map(
       ([key, m]) =>
@@ -845,7 +853,7 @@ function composer() {
     )
     .join(
       '<span class="mode-divider" aria-hidden="true"></span>',
-    )}</div><form id="add-form" class="add-${mode}" aria-busy="${state.saving}">${field}</form></footer>`;
+    )}</div><form id="add-form" class="add-${mode}" aria-busy="${state.saving}">${field}${voice}</form></footer>`;
 }
 function tableEditor(cells) {
   return `<form id="cells-form" class="stack-form"><div id="edit-cells" class="edit-cells">${cellInputs(cells, 'edit', true)}</div></form>`;
@@ -2571,6 +2579,15 @@ function bindVaultForms() {
   submit('#vault-change', change(false));
   submit('#vault-recover', change(true));
 }
+// Stop a running voice session; the composer may be rebuilt underneath it. Words still
+// on their way land in the draft unless discarded (the draft was just saved).
+function stopVoice(discard = false) {
+  if (!state.voice) return;
+  const session = state.voice;
+  state.voice = null;
+  session.discarded = discard;
+  session.stop();
+}
 function bind() {
   bindListMenus();
   if ($('#csv-form')) {
@@ -2638,6 +2655,7 @@ function bind() {
   document.querySelectorAll('[data-view]').forEach(
     (b) =>
       (b.onclick = () => {
+        stopVoice();
         closeDetail();
         leaveDoc();
         if (b.dataset.view === 'server') state.checkedServerInfo = false;
@@ -2857,6 +2875,7 @@ function bind() {
   document.querySelectorAll('[data-mode]').forEach(
     (b) =>
       (b.onclick = () => {
+        stopVoice();
         state.mode = b.dataset.mode;
         render();
         document.querySelector('#add-form input, #add-form textarea')?.focus();
@@ -2899,6 +2918,50 @@ function bind() {
       ) {
         e.preventDefault();
         $('#add-form').requestSubmit();
+      }
+    };
+  }
+  // Voice input appends the spoken words to the matching draft; Enter confirms.
+  if ($('[data-voice]')) {
+    const voiceButton = $('[data-voice]');
+    const voiceInput = $('#new-task') || $('#new-memo') || $('#new-doc');
+    voiceButton.onclick = () => {
+      if (state.voice) {
+        stopVoice();
+        voiceButton.setAttribute('aria-pressed', 'false');
+        return;
+      }
+      const key =
+        voiceInput.id === 'new-memo' ? 'memo' : voiceInput.id === 'new-doc' ? 'doc' : 'task';
+      const lang = language() === 'ja' ? 'ja-JP' : 'en-US';
+      const base = voiceInput.value;
+      const separator = base && !/\s$/.test(base) && lang !== 'ja-JP' ? ' ' : '';
+      // A stopped session may still deliver its last words, but never over a newer one.
+      const session = {};
+      const current = () => !state.voice || state.voice === session;
+      session.stop = startVoice({
+        lang,
+        onText: (text) => {
+          if (!current() || session.discarded) return;
+          state.drafts[key] = base + separator + text;
+          // Look the field up again in case a sync re-rendered the composer.
+          const input = document.getElementById(voiceInput.id);
+          if (input) input.value = state.drafts[key];
+        },
+        onEnd: (error) => {
+          session.ended = true;
+          if (!current()) return;
+          state.voice = null;
+          $('[data-voice]')?.setAttribute('aria-pressed', 'false');
+          if (error === 'not-allowed' || error === 'service-not-allowed') toast(tr('voiceDenied'));
+          else if (error) toast(tr('voiceFailed'));
+          document.getElementById(voiceInput.id)?.focus();
+        },
+      });
+      // The composer must not be re-rendered while the mic runs.
+      if (!session.ended) {
+        state.voice = session;
+        voiceButton.setAttribute('aria-pressed', 'true');
       }
     };
   }
@@ -2954,6 +3017,7 @@ function bind() {
   $('#add-form').onsubmit = (e) => {
     e.preventDefault();
     if (state.saving) return;
+    stopVoice(true);
     const mode = state.mode;
     const payload =
       mode === 'task' || mode === 'doc'

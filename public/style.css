@@ -791,6 +791,44 @@ dialog button {
   opacity: 0.55;
   cursor: wait;
 }
+#add-form .voice-button {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border-color: #484851;
+  color: #bbb;
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.composer #add-form .voice-button {
+  border-color: color-mix(in srgb, var(--entry-color) 45%, #333);
+  color: var(--entry-color);
+}
+#add-form .voice-button:hover {
+  background: #343439;
+}
+#add-form .voice-button[aria-pressed='true'] {
+  color: #f0b2ac;
+  border-color: #f0b2ac;
+  animation: voice-pulse 1.6s ease-out infinite;
+}
+@keyframes voice-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(240, 178, 172, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 9px rgba(240, 178, 172, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #add-form .voice-button[aria-pressed='true'] {
+    animation: none;
+  }
+}
 .composer #add-form.add-memo {
   align-items: flex-end;
   padding: 12px;
