@@ -2250,6 +2250,27 @@ input[type='date'].control {
 .entry-doc {
   --entry-color: var(--doc-accent);
 }
+.composer .mode-switch.modes-5 {
+  grid-template-columns:
+    minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1fr) 1px
+    minmax(0, 1fr) 1px minmax(0, 1fr);
+}
+.composer .mode-switch.modes-5 button {
+  padding: 0 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.add-meal {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.meal-ai {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .composer .mode-switch.modes-4 {
   grid-template-columns:
     minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1fr) 1px
@@ -3056,4 +3077,18 @@ nav .new-list {
   padding: 10px 14px;
   border-top: 0;
   color: #c8c8c8;
+}
+
+/* Keep meal estimation reachable on narrow document headers. */
+.doc-bar:has([data-meal-estimate]) {
+  flex-wrap: wrap;
+}
+.doc-bar:has([data-meal-estimate]) .toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+[data-meal-model] {
+  width: 160px;
+  min-width: 0;
+  font-size: 12px;
 }

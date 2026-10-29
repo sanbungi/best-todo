@@ -63,7 +63,15 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     await start();
     assert.deepEqual(await req('/tasks'), []);
     assert.deepEqual(await req('/lists'), [
-      { id: 'inbox', name: 'マイタスク', pinned: 0, listDate: '', icon: '☰', color: '#6488d8' },
+      {
+        id: 'inbox',
+        name: 'マイタスク',
+        pinned: 0,
+        listDate: '',
+        icon: '☰',
+        color: '#6488d8',
+        meal: 0,
+      },
     ]);
     await req('/auth/login', 'POST', { username: 'tester', password: 'incorrect' }, 401);
     // Wrong guesses lock out only the client making them, even behind a shared proxy.

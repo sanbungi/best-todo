@@ -1,3 +1,4 @@
+import { mealPhoto, mealTitle, mealDocument } from './meal-estimate.js';
 import { exportCsv, importCsv } from './csv.js';
 import { bindReordering } from './reorder.js';
 import {
@@ -46,6 +47,7 @@ const state = {
   menu: false,
   mobile: false,
   mode: 'task',
+  mealAi: true,
   drafts: { task: '', memo: '', cells: ['', ''], doc: '' },
   // The open document page (#doc/<id>) and its unsaved edits.
   doc: null,
@@ -220,7 +222,11 @@ async function fetchServerInfo(origin) {
   }
 }
 const serverSupports = (feature) => !!serverInfo?.features?.includes(feature);
-const modeAvailable = (mode) => mode !== 'doc' || serverSupports('doc');
+const currentList = () => state.lists.find((l) => l.id === state.view);
+const modeAvailable = (mode) =>
+  mode === 'meal'
+    ? !!currentList()?.meal && serverSupports('images') && serverSupports('doc')
+    : mode !== 'doc' || serverSupports('doc');
 // Written at packaging time (src/write-build-info.js); a source checkout gets it from git.
 const clientBuild = fetch('build-info.json', { cache: 'no-store' })
   .then((r) => (r.ok ? r.json() : null))
@@ -648,8 +654,8 @@ async function refresh() {
     scheduleDemoReset();
   }
   serverInfo ??= await fetchServerInfo(backend);
-  if (!modeAvailable(state.mode)) state.mode = 'task';
   [state.lists, state.tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
+  if (!modeAvailable(state.mode)) state.mode = 'task';
   state.tasks = withoutPendingDelete(state.tasks);
   if (state.view !== 'server' && !state.lists.some((l) => l.id === state.view))
     state.view = state.lists[0]?.id || 'server';
@@ -763,6 +769,7 @@ function nav(list) {
   return `<div class="list-nav"><button class="nav ${state.view === id && !state.query ? 'active' : ''}" data-view="${id}" data-list-id="${id}" aria-haspopup="menu"><span class="nav-icon">${esc(icon)}</span><span>${esc(name)}</span>${n ? `<small>${n}</small>` : ''}</button><button class="list-options" data-list-options="${id}" aria-label="${esc(tr('listOptions', { name }))}" aria-haspopup="menu">•••</button></div>`;
 }
 const modes = {
+  meal: { name: 'kindMeal', icon: '🍽' },
   task: { name: 'kindTask', icon: '✓' },
   memo: { name: 'kindMemo', icon: '≡' },
   table: { name: 'kindTable', icon: '▤' },
@@ -771,6 +778,7 @@ const modes = {
 // A list may have no icon (an empty string).
 const listLabel = (list) => [list.icon, list.name].filter(Boolean).join(' ');
 const kindName = (kind) => tr(modes[kind || 'task'].name);
+const mealAiAvailable = () => serverSupports('meal-ai');
 function meta(t) {
   const list = state.query && state.lists.find((l) => l.id === t.listId);
   const parts = [
@@ -817,15 +825,18 @@ function cellInputs(cells, target, labeled = false) {
   );
 }
 function composer() {
+  if (!modeAvailable(state.mode)) state.mode = 'task';
   const mode = state.mode;
   const field =
     mode === 'task'
       ? `<input id="new-task" name="title" placeholder="${tr('addTask')}" autocomplete="off" maxlength="500" required aria-label="${tr('newTask')}" enterkeyhint="done" value="${esc(state.drafts.task)}">`
-      : mode === 'memo'
-        ? `<textarea id="new-memo" name="note" placeholder="${tr('addMemo')}" maxlength="10000" required aria-label="${tr('newMemo')}" rows="1">${esc(state.drafts.memo)}</textarea>`
-        : mode === 'doc'
-          ? `<input id="new-doc" name="title" placeholder="${tr('addDoc')}" autocomplete="off" maxlength="500" required aria-label="${tr('newDoc')}" enterkeyhint="done" value="${esc(state.drafts.doc)}">`
-          : `<div class="cell-inputs">${cellInputs(state.drafts.cells, 'new')}</div>`;
+      : mode === 'meal'
+        ? `<label class="meal-ai"><input type="checkbox" data-meal-ai ${state.mealAi && mealAiAvailable() ? 'checked' : ''} ${mealAiAvailable() ? '' : 'disabled'}> ${tr('mealAi')}${mealAiAvailable() ? '' : ` <small>${tr('mealAiOff')}</small>`}</label><button type="button" class="btn" data-meal-photo-button>${tr('mealRecord')}</button><input type="file" accept="image/jpeg,image/png,image/webp" hidden data-meal-photo>`
+        : mode === 'memo'
+          ? `<textarea id="new-memo" name="note" placeholder="${tr('addMemo')}" maxlength="10000" required aria-label="${tr('newMemo')}" rows="1">${esc(state.drafts.memo)}</textarea>`
+          : mode === 'doc'
+            ? `<input id="new-doc" name="title" placeholder="${tr('addDoc')}" autocomplete="off" maxlength="500" required aria-label="${tr('newDoc')}" enterkeyhint="done" value="${esc(state.drafts.doc)}">`
+            : `<div class="cell-inputs">${cellInputs(state.drafts.cells, 'new')}</div>`;
   const available = Object.entries(modes).filter(([key]) => modeAvailable(key));
   return `<footer class="composer mode-${mode}"><div class="mode-switch modes-${available.length}" role="group" aria-label="${tr('inputMode')}">${available
     .map(
@@ -1365,6 +1376,32 @@ async function shrinkImage(file) {
   } catch {
     return file;
   }
+}
+// Saves the photo and a meal document in the current list. The estimate is optional: if it
+// fails, the document is still created with a blank table.
+function recordMeal(file, useAi) {
+  const listId = state.view;
+  return run(async () => {
+    toast(tr('imageUploading'));
+    const image = await api('/images', 'POST', await shrinkImage(file));
+    let result = null;
+    if (useAi) {
+      try {
+        result = await api('/meals/estimate', 'POST', await mealPhoto(file));
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+    const task = await api('/tasks', 'POST', {
+      kind: 'doc',
+      title: mealTitle(),
+      note: mealDocument(image.url, result),
+      listId,
+    });
+    state.tasks.unshift(task);
+    render();
+    toast(tr(result ? 'mealRecorded' : 'mealRecordedManual'));
+  });
 }
 let uploading = Promise.resolve();
 // Uploads run one at a time, so several pasted images land in order.
@@ -2233,7 +2270,14 @@ function listDialog(list = null, appearance = false, secret = false) {
   $('#list-name').value = list?.name || '';
   form.querySelector('.appearance-fields')?.remove();
   form.querySelector('.today-list-option')?.remove();
+  form.querySelector('.meal-list-option')?.remove();
   $('#list-name').readOnly = false;
+  if (!list && !secret) {
+    const meal = document.createElement('label');
+    meal.className = 'meal-list-option';
+    meal.innerHTML = `<input type="checkbox" name="mealList"> ${tr('mealList')}`;
+    form.insertBefore(meal, form.querySelector('.field-actions'));
+  }
   if (!list) {
     const option = document.createElement('label');
     option.className = 'today-list-option';
@@ -2267,6 +2311,7 @@ function listDialog(list = null, appearance = false, secret = false) {
   form.onsubmit = (event) => {
     event.preventDefault();
     const data = { name: $('#list-name').value, ...(secret ? { private: true } : {}) };
+    if (!list && form.elements.mealList?.checked) data.meal = true;
     if (!list && form.elements.todayList.checked) {
       data.listDate = today();
       data.name = data.listDate.replaceAll('-', '/');
@@ -2284,6 +2329,7 @@ function listDialog(list = null, appearance = false, secret = false) {
         );
         if (!list) {
           state.view = result.id;
+          if (result.meal) state.mode = 'meal';
           state.query = '';
         }
         state.menu = false;
@@ -2816,6 +2862,18 @@ function bind() {
       }
     };
   });
+  if ($('[data-meal-photo]')) {
+    const input = $('[data-meal-photo]');
+    $('[data-meal-ai]').onchange = (e) => (state.mealAi = e.target.checked);
+    $('[data-meal-photo-button]').onclick = () => {
+      if (!mealAiAvailable() || !state.mealAi || confirm(tr('mealConfirm'))) input.click();
+    };
+    input.onchange = () => {
+      const file = input.files[0];
+      input.value = '';
+      if (file) recordMeal(file, state.mealAi && mealAiAvailable());
+    };
+  }
   $('#add-form').onsubmit = (e) => {
     e.preventDefault();
     if (state.saving) return;

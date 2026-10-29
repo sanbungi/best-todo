@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { createMealEstimator } from './meal-estimate.js';
+const estimateMeal = createMealEstimator();
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -66,6 +68,7 @@ for (const [name, definition] of Object.entries({
   listDate: "TEXT NOT NULL DEFAULT ''",
   icon: "TEXT NOT NULL DEFAULT '☰'",
   color: "TEXT NOT NULL DEFAULT '#6488d8'",
+  meal: 'INTEGER NOT NULL DEFAULT 0',
 })) {
   if (!listColumns.includes(name)) db.exec(`ALTER TABLE lists ADD COLUMN ${name} ${definition}`);
 }
@@ -274,7 +277,14 @@ export const server = http.createServer(async (req, res) => {
       if (p === '/api/health' && method === 'GET')
         return send(200, {
           status: 'ok',
-          features: ['doc', 'images', 'ogp', 'passkey', 'vault'],
+          features: [
+            'doc',
+            'images',
+            'ogp',
+            'passkey',
+            'vault',
+            ...(process.env.OPENROUTER_API_KEY && !demoMode ? ['meal-ai'] : []),
+          ],
           ...build,
         });
       if (p === '/api/demo' && method === 'GET') {
@@ -322,6 +332,14 @@ export const server = http.createServer(async (req, res) => {
         if (demoMode) fail(403, 'passkeyDemo');
         passkeys.remove(pk[1]);
         return send(200, { deleted: true });
+      }
+      if (p === '/api/meals/estimate' && method === 'POST') {
+        if (demoMode) fail(403, 'demoSessionLocked');
+        const image = await rawBody(req, 1500000);
+        const type = imageTypes.find(([, matches]) => matches(image))?.[0];
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(type))
+          fail(415, 'unsupportedImage');
+        return send(200, await estimateMeal(image, type));
       }
       if (p === '/api/images' && method === 'POST') {
         const data = await rawBody(req, imageBytes);
@@ -478,10 +496,11 @@ export const server = http.createServer(async (req, res) => {
           id: randomUUID(),
           name: listDate ? listDate.replaceAll('-', '/') : cleanText(b.name, 'listName', 100),
         };
-        db.prepare('INSERT INTO lists (id,name,listDate) VALUES (?,?,?)').run(
+        db.prepare('INSERT INTO lists (id,name,listDate,meal) VALUES (?,?,?,?)').run(
           item.id,
           item.name,
           listDate,
+          b.meal === true ? 1 : 0,
         );
         return send(201, db.prepare('SELECT * FROM lists WHERE id=?').get(item.id));
       }
