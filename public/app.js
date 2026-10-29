@@ -831,7 +831,7 @@ function composer() {
     mode === 'task'
       ? `<input id="new-task" name="title" placeholder="${tr('addTask')}" autocomplete="off" maxlength="500" required aria-label="${tr('newTask')}" enterkeyhint="done" value="${esc(state.drafts.task)}">`
       : mode === 'meal'
-        ? `<label class="meal-ai"><input type="checkbox" data-meal-ai ${state.mealAi && mealAiAvailable() ? 'checked' : ''} ${mealAiAvailable() ? '' : 'disabled'}> ${tr('mealAi')}${mealAiAvailable() ? '' : ` <small>${tr('mealAiOff')}</small>`}</label><button type="button" class="btn" data-meal-photo-button>${tr('mealRecord')}</button><input type="file" accept="image/jpeg,image/png,image/webp" hidden data-meal-photo>${state.mealDraft ? `<button type="button" class="btn" data-meal-draft>${tr('mealDraft')}</button>` : ''}`
+        ? `<label class="meal-ai"><input type="checkbox" data-meal-ai ${state.mealAi && mealAiAvailable() ? 'checked' : ''} ${mealAiAvailable() ? '' : 'disabled'}> ${tr('mealAi')}${mealAiAvailable() ? '' : ` <small>${tr('mealAiOff')}</small>`}</label><button type="button" data-meal-photo-button>${tr('mealRecord')}</button><input type="file" accept="image/jpeg,image/png,image/webp" hidden data-meal-photo>${state.mealDraft ? `<button type="button" data-meal-draft>${tr('mealDraft')}</button>` : ''}`
         : mode === 'memo'
           ? `<textarea id="new-memo" name="note" placeholder="${tr('addMemo')}" maxlength="10000" required aria-label="${tr('newMemo')}" rows="1">${esc(state.drafts.memo)}</textarea>`
           : mode === 'doc'
@@ -1432,7 +1432,7 @@ function openMealDraft() {
         `<tr><td><input class="control" data-f="${i}:name" value="${esc(f.name)}" maxlength="100" aria-label="${tr('mealFood')}"></td>${cols.map(([k, label]) => `<td><input class="control" type="number" min="0" max="10000" step="any" data-f="${i}:${k}" value="${f[k]}" aria-label="${label}"></td>`).join('')}</tr>`,
     )
     .join('');
-  dialog.innerHTML = `<form method="dialog" class="stack-form"><h2>${tr('kindMeal')}</h2><p>${tr('mealDestination', { name: list?.name ?? '' })}</p><div class="meal-table-wrap"><table class="meal-table"><thead><tr><th>${tr('mealFood')}</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div><p data-meal-total></p><label>${tr('mealAssumptions')}<textarea class="control" data-meal-assumptions maxlength="1000" rows="2">${esc(draft.result.assumptions)}</textarea></label><div class="field-actions"><button type="button" class="btn" data-meal-cancel>${tr('cancel')}</button><button type="button" class="save" data-meal-save>${tr('mealSave')}</button></div></form>`;
+  dialog.innerHTML = `<form method="dialog" class="stack-form"><h2>${tr('kindMeal')}</h2><p class="field-hint">${tr('mealDestination', { name: list?.name ?? '' })}</p><div class="meal-table-wrap"><table class="meal-table"><thead><tr><th>${tr('mealFood')}</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div><p class="meal-total" data-meal-total></p><label>${tr('mealAssumptions')}<textarea class="control" data-meal-assumptions maxlength="1000" rows="2">${esc(draft.result.assumptions)}</textarea></label><div class="field-actions"><button type="button" class="btn" data-meal-cancel>${tr('cancel')}</button><button type="button" class="save" data-meal-save>${tr('mealSave')}</button></div></form>`;
   document.body.append(dialog);
   const total = () => {
     dialog.querySelector('[data-meal-total]').textContent = tr('mealTotal', {

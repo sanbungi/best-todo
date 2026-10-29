@@ -2260,16 +2260,35 @@ input[type='date'].control {
   font-size: 12px;
   white-space: nowrap;
 }
-.add-meal {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+/* Meal entries are documents, so the composer shares their accent. */
+.mode-meal {
+  --entry-color: var(--doc-accent);
+}
+.composer #add-form.add-meal {
+  min-height: 60px;
   flex-wrap: wrap;
+  padding: 8px 16px;
 }
 .meal-ai {
   display: flex;
+  flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  color: #c8c8c8;
+}
+.meal-ai input {
+  accent-color: var(--entry-color);
+}
+.meal-ai small {
+  font-size: 12px;
+  color: #a3a3a3;
+}
+.composer #add-form.add-meal > button {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 .composer .mode-switch.modes-4 {
   grid-template-columns:
@@ -2923,13 +2942,15 @@ main.doc-main {
   .doc-editor .card-image {
     width: 88px;
   }
-  .composer .mode-switch.modes-4 button {
+  .composer .mode-switch.modes-4 button,
+  .composer .mode-switch.modes-5 button {
     gap: 4px;
     padding: 0 4px;
     font-size: 12px;
     white-space: nowrap;
   }
-  .composer .mode-switch.modes-4 button span {
+  .composer .mode-switch.modes-4 button span,
+  .composer .mode-switch.modes-5 button span {
     display: none;
   }
 }
@@ -3093,15 +3114,70 @@ nav .new-list {
   font-size: 12px;
 }
 
+#meal-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+#meal-dialog h2,
+#meal-dialog p {
+  margin: 0;
+}
+#meal-dialog .field-hint {
+  margin-top: -6px;
+}
+#meal-dialog button {
+  font-size: 13px;
+}
+#meal-dialog textarea.control {
+  min-height: 64px;
+}
+#meal-dialog form > div {
+  margin-top: 0;
+  text-align: left;
+}
 .meal-table-wrap {
   overflow-x: auto;
 }
+.meal-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 4px;
+  margin: -4px;
+}
+.meal-table th {
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: normal;
+  color: #c8c8c8;
+  text-align: left;
+  white-space: nowrap;
+}
+.meal-table td:not(:first-child) {
+  width: 64px;
+}
 .meal-table input {
-  min-width: 44px;
-  padding: 6px 4px;
+  min-width: 52px;
+  min-height: 36px;
+  padding: 6px 8px;
   font-size: 14px;
   width: 100%;
 }
+.meal-table input[type='number'] {
+  appearance: textfield;
+}
+.meal-table input::-webkit-inner-spin-button,
+.meal-table input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
 .meal-table td:first-child input {
-  min-width: 84px;
+  min-width: 120px;
+}
+@media (max-width: 600px) {
+  .meal-table td:first-child input {
+    min-width: 96px;
+  }
+}
+.meal-total {
+  font-size: 14px;
+  font-weight: 650;
 }
