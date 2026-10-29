@@ -3092,3 +3092,14 @@ nav .new-list {
   min-width: 0;
   font-size: 12px;
 }
+
+.meal-table-wrap {
+  overflow-x: auto;
+}
+.meal-table input {
+  min-width: 64px;
+  width: 100%;
+}
+.meal-table td:first-child input {
+  min-width: 120px;
+}

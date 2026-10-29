@@ -831,7 +831,7 @@ function composer() {
     mode === 'task'
       ? `<input id="new-task" name="title" placeholder="${tr('addTask')}" autocomplete="off" maxlength="500" required aria-label="${tr('newTask')}" enterkeyhint="done" value="${esc(state.drafts.task)}">`
       : mode === 'meal'
-        ? `<label class="meal-ai"><input type="checkbox" data-meal-ai ${state.mealAi && mealAiAvailable() ? 'checked' : ''} ${mealAiAvailable() ? '' : 'disabled'}> ${tr('mealAi')}${mealAiAvailable() ? '' : ` <small>${tr('mealAiOff')}</small>`}</label><button type="button" class="btn" data-meal-photo-button>${tr('mealRecord')}</button><input type="file" accept="image/jpeg,image/png,image/webp" hidden data-meal-photo>`
+        ? `<label class="meal-ai"><input type="checkbox" data-meal-ai ${state.mealAi && mealAiAvailable() ? 'checked' : ''} ${mealAiAvailable() ? '' : 'disabled'}> ${tr('mealAi')}${mealAiAvailable() ? '' : ` <small>${tr('mealAiOff')}</small>`}</label><button type="button" class="btn" data-meal-photo-button>${tr('mealRecord')}</button><input type="file" accept="image/jpeg,image/png,image/webp" hidden data-meal-photo>${state.mealDraft ? `<button type="button" class="btn" data-meal-draft>${tr('mealDraft')}</button>` : ''}`
         : mode === 'memo'
           ? `<textarea id="new-memo" name="note" placeholder="${tr('addMemo')}" maxlength="10000" required aria-label="${tr('newMemo')}" rows="1">${esc(state.drafts.memo)}</textarea>`
           : mode === 'doc'
@@ -1379,29 +1379,105 @@ async function shrinkImage(file) {
 }
 // Saves the photo and a meal document in the current list. The estimate is optional: if it
 // fails, the document is still created with a blank table.
-function recordMeal(file, useAi) {
-  const listId = state.view;
-  return run(async () => {
-    toast(tr('imageUploading'));
-    const image = await api('/images', 'POST', await shrinkImage(file));
-    let result = null;
-    if (useAi) {
-      try {
-        result = await api('/meals/estimate', 'POST', await mealPhoto(file));
-      } catch (error) {
-        toast(error.message);
-      }
-    }
-    const task = await api('/tasks', 'POST', {
-      kind: 'doc',
-      title: mealTitle(),
-      note: mealDocument(image.url, result),
-      listId,
-    });
-    state.tasks.unshift(task);
-    render();
-    toast(tr(result ? 'mealRecorded' : 'mealRecordedManual'));
+async function createMealDoc(file, listId, result) {
+  const image = await api('/images', 'POST', await shrinkImage(file));
+  const task = await api('/tasks', 'POST', {
+    kind: 'doc',
+    title: mealTitle(),
+    note: mealDocument(image.url, result),
+    listId,
   });
+  state.tasks.unshift(task);
+}
+// The estimate is kept as an editable draft; nothing is saved (or billed again) until the
+// user confirms, and a failed save keeps the draft.
+function recordMeal(file, useAi) {
+  if (state.mealBusy) return;
+  const listId = state.view;
+  state.mealBusy = true;
+  return run(async () => {
+    try {
+      if (!useAi) {
+        await createMealDoc(file, listId, null);
+        render();
+        toast(tr('mealRecordedManual'));
+        return;
+      }
+      toast(tr('mealEstimating'));
+      const result = await api('/meals/estimate', 'POST', await mealPhoto(file));
+      state.mealDraft = { file, listId, result };
+      openMealDraft();
+    } finally {
+      state.mealBusy = false;
+    }
+  });
+}
+function openMealDraft() {
+  const draft = state.mealDraft;
+  if (!draft) return;
+  document.querySelector('#meal-dialog')?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'meal-dialog';
+  const list = state.lists.find((l) => l.id === draft.listId);
+  const cols = [
+    ['weight_g', 'g'],
+    ['kcal', 'kcal'],
+    ['protein_g', 'P'],
+    ['fat_g', 'F'],
+    ['carbs_g', 'C'],
+  ];
+  const rows = draft.result.foods
+    .map(
+      (f, i) =>
+        `<tr><td><input class="control" data-f="${i}:name" value="${esc(f.name)}" maxlength="100" aria-label="${tr('mealFood')}"></td>${cols.map(([k, label]) => `<td><input class="control" type="number" min="0" max="10000" step="any" data-f="${i}:${k}" value="${f[k]}" aria-label="${label}"></td>`).join('')}</tr>`,
+    )
+    .join('');
+  dialog.innerHTML = `<form method="dialog" class="stack-form"><h2>${tr('kindMeal')}</h2><p>${tr('mealDestination', { name: list?.name ?? '' })}</p><div class="meal-table-wrap"><table class="meal-table"><thead><tr><th>${tr('mealFood')}</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div><p data-meal-total></p><label>${tr('mealAssumptions')}<textarea class="control" data-meal-assumptions maxlength="1000" rows="2">${esc(draft.result.assumptions)}</textarea></label><div class="field-actions"><button type="button" class="btn" data-meal-cancel>${tr('cancel')}</button><button type="button" class="save" data-meal-save>${tr('mealSave')}</button></div></form>`;
+  document.body.append(dialog);
+  const total = () => {
+    dialog.querySelector('[data-meal-total]').textContent = tr('mealTotal', {
+      kcal: Math.round(draft.result.foods.reduce((s, f) => s + f.kcal, 0)),
+    });
+  };
+  total();
+  dialog.oninput = (e) => {
+    const key = e.target.dataset.f;
+    if (!key) return;
+    const [i, k] = key.split(':');
+    const food = draft.result.foods[i];
+    if (k === 'name') food.name = e.target.value;
+    else food[k] = Math.min(10000, Math.max(0, Number(e.target.value) || 0));
+    total();
+  };
+  // Esc / backdrop close keeps the draft; the composer offers to reopen it.
+  dialog.onclose = () => {
+    dialog.remove();
+    if (state.mode === 'meal') render();
+  };
+  dialog.querySelector('[data-meal-cancel]').onclick = () => {
+    state.mealDraft = null;
+    dialog.close();
+  };
+  dialog.querySelector('[data-meal-save]').onclick = (e) => {
+    if (state.mealBusy) return;
+    if (draft.result.foods.some((f) => !f.name.trim())) return toast(tr('contentRequired'));
+    draft.result.assumptions = dialog.querySelector('[data-meal-assumptions]').value;
+    state.mealBusy = true;
+    e.target.disabled = true;
+    run(async () => {
+      try {
+        await createMealDoc(draft.file, draft.listId, draft.result);
+        state.mealDraft = null;
+        dialog.close();
+        render();
+        toast(tr('mealRecorded'));
+      } finally {
+        state.mealBusy = false;
+        e.target.disabled = false;
+      }
+    });
+  };
+  dialog.showModal();
 }
 let uploading = Promise.resolve();
 // Uploads run one at a time, so several pasted images land in order.
@@ -2864,6 +2940,7 @@ function bind() {
   });
   if ($('[data-meal-photo]')) {
     const input = $('[data-meal-photo]');
+    if ($('[data-meal-draft]')) $('[data-meal-draft]').onclick = openMealDraft;
     $('[data-meal-ai]').onchange = (e) => (state.mealAi = e.target.checked);
     $('[data-meal-photo-button]').onclick = () => {
       if (!mealAiAvailable() || !state.mealAi || confirm(tr('mealConfirm'))) input.click();
