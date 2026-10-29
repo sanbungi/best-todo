@@ -3097,9 +3097,11 @@ nav .new-list {
   overflow-x: auto;
 }
 .meal-table input {
-  min-width: 64px;
+  min-width: 44px;
+  padding: 6px 4px;
+  font-size: 14px;
   width: 100%;
 }
 .meal-table td:first-child input {
-  min-width: 120px;
+  min-width: 84px;
 }
