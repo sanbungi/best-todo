@@ -1420,11 +1420,11 @@ function openMealDraft() {
   dialog.id = 'meal-dialog';
   const list = state.lists.find((l) => l.id === draft.listId);
   const cols = [
-    ['weight_g', 'g'],
+    ['weight_g', tr('mealWeight')],
     ['kcal', 'kcal'],
-    ['protein_g', 'P'],
-    ['fat_g', 'F'],
-    ['carbs_g', 'C'],
+    ['protein_g', tr('mealProtein')],
+    ['fat_g', tr('mealFat')],
+    ['carbs_g', tr('mealCarbs')],
   ];
   const rows = draft.result.foods
     .map(

@@ -124,7 +124,7 @@ test('browser: meal list order and manual record without a key', { timeout: 6000
       .click();
     const md = await page.locator('textarea.doc-raw, .doc-raw').first().inputValue();
     assert.match(md, /^!\[食事の写真\]\(\/api\/images\//);
-    assert.match(md, /\| 食品 \| g \| kcal/);
+    assert.match(md, /\| 食品 \| 量\(g\) \| kcal \| たんぱく質\(g\)/);
   });
 });
 test(
