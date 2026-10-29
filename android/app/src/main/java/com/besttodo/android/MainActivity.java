@@ -13,6 +13,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.view.KeyEvent;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
@@ -44,6 +45,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "updates";
 
     private static final int FILE_CHOOSER_REQUEST = 1;
+    private static final int VOICE_REQUEST = 2;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileChooserCallback;
@@ -198,6 +200,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 音声認識の結果を画面に渡す。JSON は VoiceResult が安全な形にしている。 */
+    private void sendVoiceResult(String json) {
+        if (webView != null)
+            webView.evaluateJavascript("window.bestTodoVoiceResult?.(" + json + ")", null);
+    }
+
     /** 設定画面の「アップデートを確認」用。公開するのはバージョンと確認処理だけ。 */
     private class AppBridge {
         @JavascriptInterface
@@ -235,6 +243,30 @@ public class MainActivity extends Activity {
                     webView.evaluateJavascript("window.bestTodoAndroidUpdateResult?.(" + json + ")", null);
             }));
         }
+
+        /** OS に音声認識ダイアログ（ACTION_RECOGNIZE_SPEECH）を受けられる機能があるか。 */
+        @JavascriptInterface
+        public boolean voiceAvailable() {
+            return !getPackageManager()
+                    .queryIntentActivities(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0)
+                    .isEmpty();
+        }
+
+        /** OS の音声認識ダイアログを始め、結果は sendVoiceResult で画面に渡す。 */
+        @JavascriptInterface
+        public void startVoice(String lang) {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                if (lang != null && !lang.isEmpty()) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                try {
+                    startActivityForResult(intent, VOICE_REQUEST);
+                } catch (ActivityNotFoundException e) {
+                    sendVoiceResult(VoiceResult.error("unsupported"));
+                }
+            });
+        }
     }
 
     private boolean isDebuggable() {
@@ -259,13 +291,21 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode != FILE_CHOOSER_REQUEST) {
-            super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (fileChooserCallback == null) return;
+            fileChooserCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+            fileChooserCallback = null;
             return;
         }
-        if (fileChooserCallback == null) return;
-        fileChooserCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
-        fileChooserCallback = null;
+        if (requestCode == VOICE_REQUEST) {
+            String json;
+            if (resultCode == RESULT_OK && data != null)
+                json = VoiceResult.text(data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS));
+            else json = VoiceResult.error("aborted"); // ユーザーがキャンセルした
+            sendVoiceResult(json);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     /** alert() / confirm() をネイティブのダイアログで表示し、<input type="file"> の選択画面を開く。 */

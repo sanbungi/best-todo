@@ -2,7 +2,9 @@
 
 // 'android' | 'web' | null, by what can run the microphone in this window.
 export function voiceSupport(win = globalThis) {
-  if (typeof win.AndroidApp?.startVoice === 'function') return 'android';
+  if (typeof win.AndroidApp?.startVoice === 'function')
+    // The Web Speech API does not work inside the Android WebView.
+    return win.AndroidApp.voiceAvailable?.() ? 'android' : null;
   // The Web Speech API does not actually work inside Electron.
   if (win.bestTodoDesktop) return null;
   if (win.SpeechRecognition || win.webkitSpeechRecognition) return 'web';
@@ -53,9 +55,16 @@ export function startVoice({ lang, onText, onEnd }, win = globalThis) {
       if (stopped) return;
       delete win.bestTodoVoiceResult;
       if (result.text) onText(result.text, true);
-      onEnd(result.error);
+      // Cancelling the dialog is not a failure.
+      onEnd(result.error === 'aborted' ? undefined : result.error);
     };
-    win.AndroidApp.startVoice(lang);
+    try {
+      win.AndroidApp.startVoice(lang);
+    } catch {
+      delete win.bestTodoVoiceResult;
+      onEnd('start-failed');
+      return () => {};
+    }
     // The OS owns the dialog, so stop only flags the session as done.
     return () => {
       stopped = true;

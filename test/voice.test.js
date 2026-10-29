@@ -3,10 +3,24 @@ import assert from 'node:assert/strict';
 import { voiceSupport, startVoice } from '../public/voice.js';
 
 test('voiceSupport prefers the Android bridge and skips Electron', () => {
-  assert.equal(voiceSupport({ AndroidApp: { startVoice() {} } }), 'android');
+  assert.equal(
+    voiceSupport({ AndroidApp: { startVoice() {}, voiceAvailable: () => true } }),
+    'android',
+  );
   assert.equal(voiceSupport({ bestTodoDesktop: {}, webkitSpeechRecognition: class {} }), null);
   assert.equal(voiceSupport({ webkitSpeechRecognition: class {} }), 'web');
   assert.equal(voiceSupport({}), null);
+});
+
+test('voiceSupport needs a real recognizer behind the Android bridge', () => {
+  assert.equal(
+    voiceSupport({ AndroidApp: { startVoice() {}, voiceAvailable: () => false } }),
+    null,
+  );
+  assert.equal(
+    voiceSupport({ AndroidApp: { startVoice() {} }, webkitSpeechRecognition: class {} }),
+    null,
+  );
 });
 
 function fakeWebSpeech(win) {
@@ -82,7 +96,10 @@ test('web startVoice keeps permission errors and drops no-speech', () => {
 });
 
 test('android startVoice delivers the dialog result and clears the hook', () => {
-  const win = { lang: null, AndroidApp: { startVoice: (l) => (win.lang = l) } };
+  const win = {
+    lang: null,
+    AndroidApp: { startVoice: (l) => (win.lang = l), voiceAvailable: () => true },
+  };
   const text = [];
   const ends = [];
   const stop = startVoice(
@@ -99,7 +116,7 @@ test('android startVoice delivers the dialog result and clears the hook', () => 
 });
 
 test('android startVoice reports dialog errors without text', () => {
-  const win = { AndroidApp: { startVoice() {} } };
+  const win = { AndroidApp: { startVoice() {}, voiceAvailable: () => true } };
   const text = [];
   const ends = [];
   startVoice(
@@ -111,8 +128,38 @@ test('android startVoice reports dialog errors without text', () => {
   assert.deepEqual(ends, ['x']);
 });
 
+test('android startVoice drops aborted and keeps other dialog errors', () => {
+  for (const [error, expected] of [
+    ['aborted', [undefined]],
+    ['no-match', ['no-match']],
+  ]) {
+    const win = { AndroidApp: { startVoice() {}, voiceAvailable: () => true } };
+    const ends = [];
+    startVoice({ lang: 'ja-JP', onText() {}, onEnd: (e) => ends.push(e) }, win);
+    win.bestTodoVoiceResult({ error });
+    assert.deepEqual(ends, expected, error);
+  }
+});
+
+test('android startVoice reports a failed start once and clears the hook', () => {
+  const win = {
+    AndroidApp: {
+      startVoice() {
+        throw new Error('no dialog');
+      },
+      voiceAvailable: () => true,
+    },
+  };
+  const ends = [];
+  const stop = startVoice({ lang: 'ja-JP', onText() {}, onEnd: (e) => ends.push(e) }, win);
+  assert.deepEqual(ends, ['start-failed']);
+  assert.ok(!('bestTodoVoiceResult' in win));
+  stop();
+  assert.deepEqual(ends, ['start-failed']);
+});
+
 test('android startVoice ignores a result that arrives after stop', () => {
-  const win = { AndroidApp: { startVoice() {} } };
+  const win = { AndroidApp: { startVoice() {}, voiceAvailable: () => true } };
   const text = [];
   const ends = [];
   const stop = startVoice(

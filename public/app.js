@@ -22,6 +22,8 @@ import {
 } from './markdown.js';
 import { voiceSupport, startVoice } from './voice.js';
 const $ = (s) => document.querySelector(s);
+// Checked once: on Android it asks the OS for a recognizer through the bridge.
+const voiceMode = voiceSupport();
 initLanguage();
 const sorts = { manual: 'sortManual', created: 'sortCreated', due: 'sortDue', title: 'sortTitle' };
 const prefsKey = 'viewPrefs';
@@ -843,7 +845,7 @@ function composer() {
   const available = Object.entries(modes).filter(([key]) => modeAvailable(key));
   // The mic appends spoken words to the draft; only single-field modes get one.
   const voice =
-    (mode === 'task' || mode === 'memo' || mode === 'doc') && voiceSupport()
+    (mode === 'task' || mode === 'memo' || mode === 'doc') && voiceMode
       ? `<button type="button" class="voice-button" data-voice aria-pressed="${!!state.voice}" aria-label="${tr('voiceInput')}" title="${tr('voiceInput')}">🎤</button>`
       : '';
   return `<footer class="composer mode-${mode}"><div class="mode-switch modes-${available.length}" role="group" aria-label="${tr('inputMode')}">${available
