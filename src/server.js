@@ -26,6 +26,8 @@ import { fetchOgp } from './ogp.js';
 import { androidRedirect, createPasskeys } from './passkeys.js';
 import { clientKey, rateLimiter } from './rate-limit.js';
 import { createVault } from './vault.js';
+import { createMcp } from './mcp.js';
+import { createTodoService } from './todo-service.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -247,6 +249,28 @@ const demoOgp = rateLimiter({ limit: 30, windowMs: 60000 });
 function listExists(id) {
   if (!db.prepare('SELECT id FROM lists WHERE id=?').get(id)) fail(404, 'listNotFound');
 }
+const todoService = createTodoService({
+  db,
+  cleanText,
+  cleanNote,
+  date,
+  listExists,
+  fail,
+  randomUUID,
+  decode,
+});
+const mcpRoute = createMcp({
+  db,
+  login,
+  logout,
+  passkeys,
+  cleanText,
+  cleanNote,
+  date,
+  listExists,
+  todoService,
+  demoMode,
+});
 export const server = http.createServer(async (req, res) => {
   const send = (status, data) => {
     res.writeHead(status, {
@@ -259,6 +283,7 @@ export const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
     const method = req.method;
+    if (await mcpRoute(req, res, url)) return;
     if (p.startsWith('/api/')) {
       res.setHeader('Vary', 'Origin');
       if (req.headers.origin) {
@@ -283,6 +308,7 @@ export const server = http.createServer(async (req, res) => {
             'ogp',
             'passkey',
             'vault',
+            ...(process.env.MCP_ENABLED === 'true' && !demoMode ? ['mcp'] : []),
             ...(process.env.OPENROUTER_API_KEY && !demoMode ? ['meal-ai'] : []),
           ],
           ...build,
@@ -490,19 +516,8 @@ export const server = http.createServer(async (req, res) => {
         return send(200, db.prepare('SELECT * FROM lists ORDER BY rowid').all());
       if (p === '/api/lists' && method === 'POST') {
         const b = await body(req);
-        const listDate = 'listDate' in b ? date(b.listDate) : '';
         demoQuota('lists');
-        const item = {
-          id: randomUUID(),
-          name: listDate ? listDate.replaceAll('-', '/') : cleanText(b.name, 'listName', 100),
-        };
-        db.prepare('INSERT INTO lists (id,name,listDate,meal) VALUES (?,?,?,?)').run(
-          item.id,
-          item.name,
-          listDate,
-          b.meal === true ? 1 : 0,
-        );
-        return send(201, db.prepare('SELECT * FROM lists WHERE id=?').get(item.id));
+        return send(201, todoService.createList(b));
       }
       const lm = p.match(/^\/api\/lists\/([^/]+)$/);
       if (lm) {
@@ -510,26 +525,7 @@ export const server = http.createServer(async (req, res) => {
         listExists(id);
         if (method === 'PATCH') {
           const b = await body(req);
-          const next = { ...db.prepare('SELECT * FROM lists WHERE id=?').get(id) };
-          if ('name' in b) next.name = cleanText(b.name, 'listName', 100);
-          if ('icon' in b) next.icon = cleanText(b.icon, 'icon', 8, true);
-          if ('color' in b) {
-            if (typeof b.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(b.color))
-              fail(400, 'invalidColor');
-            next.color = b.color;
-          }
-          if ('pinned' in b) {
-            if (typeof b.pinned !== 'boolean') fail(400, 'invalidPinned');
-            next.pinned = Number(b.pinned);
-          }
-          db.prepare('UPDATE lists SET name=?,icon=?,color=?,pinned=? WHERE id=?').run(
-            next.name,
-            next.icon,
-            next.color,
-            next.pinned,
-            id,
-          );
-          return send(200, next);
+          return send(200, todoService.updateList(id, b));
         }
         if (method === 'DELETE') {
           db.prepare('DELETE FROM lists WHERE id=?').run(id);
@@ -548,67 +544,12 @@ export const server = http.createServer(async (req, res) => {
         const b = await body(req);
         const id = cleanText(b.id, 'sourceId'),
           targetId = cleanText(b.targetId, 'targetId');
-        if (!['before', 'after'].includes(b.position) || id === targetId)
-          fail(400, 'invalidMoveTarget');
-        const rows = db.prepare('SELECT * FROM tasks ORDER BY sortOrder, rowid').all();
-        const source = rows.find((row) => row.id === id),
-          target = rows.find((row) => row.id === targetId);
-        if (!source || !target) fail(404, 'itemNotFound');
-        if (source.completed !== target.completed) fail(400, 'reorderMixedCompletion');
-        const ordered = rows.filter((row) => row.id !== id);
-        ordered.splice(
-          ordered.findIndex((row) => row.id === targetId) + (b.position === 'after' ? 1 : 0),
-          0,
-          source,
-        );
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          const update = db.prepare('UPDATE tasks SET sortOrder=? WHERE id=?');
-          ordered.forEach((row, i) => {
-            row.sortOrder = i + 1;
-            update.run(row.sortOrder, row.id);
-          });
-          db.exec('COMMIT');
-        } catch (error) {
-          db.exec('ROLLBACK');
-          throw error;
-        }
-        return send(200, forClient(url, ordered.map(decode)));
+        return send(200, forClient(url, todoService.reorderEntry(id, targetId, b.position)));
       }
       if (p === '/api/tasks' && method === 'POST') {
         const b = await body(req, entryBodyBytes);
-        const listId = cleanText(b.listId, 'listId');
-        listExists(listId);
         demoQuota('tasks');
-        const kind = entryKind(b.kind),
-          cells = entryCells(b.cells ?? [], kind);
-        const note = cleanNote(b.note ?? '', kind);
-        const title =
-          kind === 'memo'
-            ? note.slice(0, 500)
-            : kind === 'table'
-              ? cells.filter(Boolean).join(' | ').slice(0, 500)
-              : cleanText(b.title, 'title');
-        const id = randomUUID();
-        db.prepare(
-          'INSERT INTO tasks (id,listId,title,important,myDay,dueDate,createdAt,kind,cells,note) VALUES (?,?,?,?,?,?,?,?,?,?)',
-        ).run(
-          id,
-          listId,
-          title,
-          b.important === true ? 1 : 0,
-          date(b.myDay ?? ''),
-          date(b.dueDate ?? ''),
-          new Date().toISOString(),
-          kind,
-          JSON.stringify(cells),
-          note,
-        );
-        // New entries go to the top. Stay below zero: sortOrder=0 is renumbered to rowid at startup.
-        db.prepare(
-          'UPDATE tasks SET sortOrder=(SELECT MIN(COALESCE(MIN(sortOrder),0),0)-1 FROM tasks) WHERE id=?',
-        ).run(id);
-        return send(201, decode(db.prepare('SELECT * FROM tasks WHERE id=?').get(id)));
+        return send(201, todoService.createEntry(b));
       }
       const tm = p.match(/^\/api\/tasks\/([^/]+)$/);
       if (tm) {
@@ -621,57 +562,7 @@ export const server = http.createServer(async (req, res) => {
         }
         if (method === 'PATCH') {
           const b = await body(req, entryBodyBytes);
-          const next = { ...old };
-          // A task becomes a document in place, keeping its note as the Markdown body.
-          if ('kind' in b && b.kind !== old.kind) {
-            if (old.kind !== 'task' || b.kind !== 'doc') fail(400, 'kindChange');
-            next.kind = 'doc';
-          }
-          for (const key of Object.keys(b)) {
-            if (key === 'kind') continue;
-            else if (key === 'note') next.note = cleanNote(b.note, next.kind);
-            else if (['title', 'listId'].includes(key)) next[key] = cleanText(b[key], key);
-            else if (['completed', 'important'].includes(key)) {
-              if (typeof b[key] !== 'boolean') fail(400, 'booleanRequired');
-              next[key] = b[key];
-            } else if (['dueDate', 'myDay'].includes(key)) next[key] = date(b[key]);
-            else if (key === 'cells') next.cells = entryCells(b.cells, old.kind);
-            else if (key === 'steps') {
-              if (!Array.isArray(b.steps) || b.steps.length > 100) fail(400, 'invalidSteps');
-              next.steps = b.steps.map((s) => {
-                if (!s || typeof s.completed !== 'boolean') fail(400, 'invalidSteps');
-                return {
-                  id: cleanText(s.id, 'id', 100),
-                  title: cleanText(s.title, 'step'),
-                  completed: s.completed,
-                };
-              });
-            } else fail(400, 'unsupportedField');
-          }
-          listExists(next.listId);
-          if (next.kind === 'memo') {
-            next.note = cleanText(next.note, 'note', 10000);
-            next.title = next.note.slice(0, 500);
-          }
-          if (next.kind === 'table')
-            next.title = next.cells.filter(Boolean).join(' | ').slice(0, 500);
-          if (!completable(next.kind) && next.completed) fail(400, 'onlyTasksComplete');
-          db.prepare(
-            'UPDATE tasks SET kind=?,listId=?,title=?,completed=?,important=?,myDay=?,dueDate=?,note=?,steps=?,cells=? WHERE id=?',
-          ).run(
-            next.kind,
-            next.listId,
-            next.title,
-            +next.completed,
-            +next.important,
-            next.myDay,
-            next.dueDate,
-            next.note,
-            JSON.stringify(next.steps),
-            JSON.stringify(next.cells),
-            id,
-          );
-          return send(200, next);
+          return send(200, todoService.updateEntry(id, b));
         }
       }
       fail(404, 'apiNotFound');

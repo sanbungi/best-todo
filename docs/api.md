@@ -31,3 +31,29 @@
 - `/api/ogp` はサーバーがページを取得してOGPを読みます。プライベートアドレス（127.0.0.1、10.0.0.0/8 など）には接続しません。取得できないときも `siteName` だけを返します。同時に取得するのは4件までで、デモ環境では訪問者ごとに1分30回までです。
 - パスキーの作成・利用はAPIではなく、バックエンドが配信する `GET /passkey?mode=login|register&redirect_uri=&state=&code_challenge=|ticket=` のページで行います（`POST /passkey/options`、`POST /passkey/verify` はこのページ専用）。流れは[セルフホスト](self-hosting.md#パスキー)を参照してください。
 - エラーは `{error: "メッセージ"}`。
+
+## MCP (任意)
+
+`MCP_ENABLED=true` で有効になります。公開環境はHTTPS必須で、デモモードでは無効です。OAuth resource URIは `MCP_PUBLIC_URL` に `/mcp` endpointのcanonical URLを指定します。forwarded headersからURLを推測しません。
+
+クライアントは `MCP_CLIENTS_JSON` に事前登録します。redirect URIは完全一致で照合され、HTTPSまたはloopback HTTPのみです。ChatGPTを登録するときは、ChatGPTの認証設定画面に表示されるredirect URIをコピーしてください（例: `https://chatgpt.com/connector_platform_oauth_redirect`）。client secretを必要とするクライアントは `client_secret_post` または `client_secret_basic` を使えます。`none` はpublic client用です。secretをソース管理しないでください。
+
+ChatGPTではコネクタ作成時にMCP URL（`https://todo.example.com/mcp`）とOAuth認証を選び、管理画面に表示されたredirect URIをコピーして登録します。接続後に権限選択画面で閲覧・作成・編集の範囲を確認できます。ユーザーはいつでも `https://todo.example.com/mcp/connections` を開いて接続済みアプリを確認し、個別に取り消せます。接続管理はBest ToDoの既存passwordまたはpasskeyでログインします。
+
+設定例（secretは生成した十分に長いランダム値に置き換えます）:
+
+```dotenv
+MCP_ENABLED=true
+MCP_PUBLIC_URL=https://todo.example.com/mcp
+MCP_CLIENTS_JSON='[{"client_id":"chatgpt","client_name":"ChatGPT","redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],"token_endpoint_auth_method":"client_secret_post","client_secret":"replace-with-a-random-secret-of-at-least-32-characters"}]'
+```
+
+MCP OAuth endpoints: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/mcp/authorize`, `/mcp/token`, `/mcp/revoke`。Authorization Code + PKCE S256、state、resource bindingを必須にし、同意画面では既存passwordまたはpasskeyログインを使います。access tokenは15分、refresh tokenは30日です。refresh tokenを交換すると旧tokenは使い捨てになり、再使用が検出されると同じgrantの全tokenを失効します。
+
+OAuth scopes:
+
+- `read`: `list_lists`, `get_list`, `list_entries`, `get_entry`
+- `create`: `create_list`, `create_entry`
+- `update`: `update_list`, `update_entry`, `set_entry_completed`, `reorder_entry`
+
+`list_entries`は検索、list/kind/completion filter、pagination、短いsummaryを返します。全文は`get_entry`で取得します。MCPから削除、任意REST呼び出し、暗号化Vault、画像操作、import、食事推定は提供しません。

@@ -26,3 +26,12 @@ Thumbs.db
 /android/app/.externalNativeBuild/
 /android/app/.cxx/
 /android/app/src/main/assets/public/
+
+
+# Local datasets and benchmark artifacts
+/labs_food/
+/artifacts/
+
+# Python cache
+__pycache__/
+*.pyc
