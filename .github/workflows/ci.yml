@@ -1,5 +1,5 @@
 name: CI
-# mainへのpushはdeploy.ymlから、v*タグはbuild.ymlから呼び出される
+# mainへのpushはdeploy.yml・build.ymlから、v*タグはbuild.ymlから呼び出される
 on:
   pull_request:
   workflow_dispatch:

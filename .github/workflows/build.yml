@@ -2,9 +2,21 @@ name: Build
 on:
   push:
     tags: ['v*']
+    # mainでもタグなしでデスクトップ・Androidまで一通りビルドできるか確認する
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'artifacts/**'
+      - 'LICENSE'
+      - '.gitignore'
   workflow_dispatch:
 permissions:
   contents: read
+# mainへの連続pushでは古いビルドを止める（タグのビルドは止めない）
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 jobs:
   test:
     uses: ./.github/workflows/ci.yml
@@ -114,7 +126,9 @@ jobs:
           path: best-todo-*.apk
           if-no-files-found: error
 
+  # mainへのpushではdeploy.ymlがイメージを作るので重複させない
   images:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
     needs: test
     uses: ./.github/workflows/images.yml
     permissions:
