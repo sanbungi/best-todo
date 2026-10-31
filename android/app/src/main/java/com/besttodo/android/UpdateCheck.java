@@ -1,10 +1,32 @@
 package com.besttodo.android;
 
+import java.util.Locale;
+
 /** Android に依存しない更新判定。単体テストから直接呼べるようにしている。 */
 final class UpdateCheck {
     static final String RELEASES_URL = "https://github.com/sanbungi/best-todo/releases";
 
     private UpdateCheck() {}
+
+    static String apkUrl(String version) {
+        return RELEASES_URL + "/download/v" + version + "/best-todo-" + version + ".apk";
+    }
+
+    static String checksumsUrl(String version) {
+        return RELEASES_URL + "/download/v" + version + "/SHA256SUMS";
+    }
+
+    /** sha256sum 形式から指定ファイルのハッシュを取り出す。 */
+    static String sha256For(String sha256sums, String fileName) {
+        if (sha256sums == null || fileName == null) return null;
+        for (String line : sha256sums.split("\\r?\\n")) {
+            if (line.length() < 67 || !line.substring(0, 64).matches("[0-9a-fA-F]{64}")
+                    || line.charAt(64) != ' ' || (line.charAt(65) != ' ' && line.charAt(65) != '*'))
+                continue;
+            if (fileName.equals(line.substring(66))) return line.substring(0, 64).toLowerCase(Locale.ROOT);
+        }
+        return null;
+    }
 
     /**
      * /releases/latest のリダイレクト先（.../releases/tag/v1.2.3）からバージョンを取り出す。

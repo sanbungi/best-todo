@@ -1,6 +1,11 @@
 <resources>
     <string name="update_available">Best ToDo %1$s が公開されています</string>
-    <string name="update_available_detail">ダウンロードページから新しい APK を入手し、このアプリの上からインストールしてください。データはそのまま残ります。</string>
+    <string name="update_available_detail">更新をダウンロードして検証した後、インストールします。データはそのまま残ります。</string>
+    <string name="download_install">ダウンロードしてインストール</string>
+    <string name="install_update">アップデートをインストール</string>
+    <string name="update_downloaded_detail">検証済みのアップデートをインストールできます。</string>
+    <string name="update_failed_title">アップデートをインストールできませんでした</string>
+    <string name="update_failed_detail">ダウンロード、検証、またはインストールに失敗しました。リリースページから APK を手動でダウンロードできます。</string>
     <string name="open_download_page">ダウンロードページを開く</string>
     <string name="later">後で</string>
 </resources>

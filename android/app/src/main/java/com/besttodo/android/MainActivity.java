@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInstaller;
 import android.net.Uri;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
@@ -29,6 +31,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import java.io.IOException;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -52,6 +55,10 @@ public class MainActivity extends Activity {
     // ブラウザでのパスキー操作中にアプリが終了していた場合、起動後に画面が取りに来るまで持っておく
     private volatile String pendingPasskeyResult;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private File pendingUpdateApk;
+    private String pendingUpdateVersion;
+    private boolean waitingForInstallPermission;
+    private boolean downloadingUpdate;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -95,13 +102,25 @@ public class MainActivity extends Activity {
         }
         setContentView(root);
         pendingPasskeyResult = PasskeyReturn.toJson(getIntent().getDataString());
+        if (!downloadingUpdate && !ApkUpdater.INSTALL_ACTION.equals(getIntent().getAction())) {
+            try {
+                ApkUpdater.clearUpdatesCache(this);
+            } catch (IOException ignored) {
+                // キャッシュ掃除に失敗しても起動は続ける
+            }
+        }
         webView.loadUrl(AssetPaths.APP_ORIGIN + "/index.html");
+        if (ApkUpdater.INSTALL_ACTION.equals(getIntent().getAction())) handleInstallResult(getIntent());
     }
 
     /** パスキーのページから com.besttodo.android://passkey で戻ってきたとき（singleTask）。 */
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (ApkUpdater.INSTALL_ACTION.equals(intent.getAction())) {
+            handleInstallResult(intent);
+            return;
+        }
         String json = PasskeyReturn.toJson(intent.getDataString());
         if (json == null || webView == null) return;
         webView.evaluateJavascript("window.bestTodoPasskeyResult?.(" + json + ")", null);
@@ -110,6 +129,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (waitingForInstallPermission) {
+            waitingForInstallPermission = false;
+            if (canInstallPackages()) installPendingUpdate();
+            else {
+                notifyUpdate("downloaded", pendingUpdateVersion, null);
+                showDownloadedDialog();
+            }
+            return;
+        }
+        if (downloadingUpdate || hasDownloadedUpdate()) return;
         // 自動確認は1日1回まで。同じバージョンの通知も1回だけにする
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         if (System.currentTimeMillis() - prefs.getLong("lastCheck", 0) < UPDATE_INTERVAL_MS) return;
@@ -125,6 +154,20 @@ public class MainActivity extends Activity {
 
     /** 結果は latest / available / error のいずれか。callback には JSON を渡す。 */
     private void checkForUpdates(boolean manual, Consumer<String> callback) {
+        if (downloadingUpdate) {
+            if (manual && callback != null)
+                callback.accept(updateResult("downloading", pendingUpdateVersion));
+            return;
+        }
+        if (hasDownloadedUpdate()) {
+            if (manual) {
+                if (callback != null) callback.accept(updateResult("downloaded", pendingUpdateVersion));
+                showDownloadedDialog();
+            }
+            return;
+        }
+        pendingUpdateApk = null;
+        pendingUpdateVersion = null;
         String current = currentVersion();
         updateExecutor.execute(() -> {
             String latest = fetchLatestVersion();
@@ -177,19 +220,138 @@ public class MainActivity extends Activity {
     }
 
     private void showUpdateDialog(String version) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.update_available, version))
                 .setMessage(R.string.update_available_detail)
-                .setPositiveButton(R.string.open_download_page, (dialog, which) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW,
-                                Uri.parse(UpdateCheck.RELEASES_URL + "/tag/v" + version)));
-                    } catch (ActivityNotFoundException ignored) {
-                        // ブラウザが無い端末では何もしない
-                    }
-                })
+                .setPositiveButton(R.string.download_install, (dialog, which) -> beginUpdateDownload(version))
                 .setNegativeButton(R.string.later, null)
                 .show();
+    }
+
+    private void beginUpdateDownload(String version) {
+        if (downloadingUpdate) return;
+        downloadingUpdate = true;
+        pendingUpdateVersion = version;
+        notifyUpdate("downloading", version, 0);
+        updateExecutor.execute(() -> {
+            try {
+                File apk = ApkUpdater.downloadAndVerify(this, version, percent -> runOnUiThread(() ->
+                        notifyUpdate("downloading", version, percent)));
+                runOnUiThread(() -> {
+                    downloadingUpdate = false;
+                    pendingUpdateApk = apk;
+                    pendingUpdateVersion = version;
+                    notifyUpdate("downloaded", version, null);
+                    installPendingUpdate();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    downloadingUpdate = false;
+                    updateError(version);
+                });
+            }
+        });
+    }
+
+    private boolean canInstallPackages() {
+        return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+    }
+
+    private void installPendingUpdate() {
+        if (pendingUpdateApk == null || isFinishing() || isDestroyed()) return;
+        if (!canInstallPackages()) {
+            waitingForInstallPermission = true;
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (ActivityNotFoundException e) {
+                waitingForInstallPermission = false;
+                notifyUpdate("downloaded", pendingUpdateVersion, null);
+                showDownloadedDialog();
+            }
+            return;
+        }
+        try {
+            ApkUpdater.install(this, pendingUpdateApk);
+        } catch (Exception e) {
+            updateError(pendingUpdateVersion);
+        }
+    }
+
+    private void showDownloadedDialog() {
+        if (isFinishing() || isDestroyed() || pendingUpdateVersion == null || !hasDownloadedUpdate()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_available, pendingUpdateVersion))
+                .setMessage(R.string.update_downloaded_detail)
+                .setPositiveButton(R.string.install_update, (dialog, which) -> installPendingUpdate())
+                .setNegativeButton(R.string.open_download_page, (dialog, which) -> openReleasePage(pendingUpdateVersion))
+                .show();
+    }
+
+    private void handleInstallResult(Intent intent) {
+        if (pendingUpdateVersion == null) pendingUpdateVersion = intent.getStringExtra("update_version");
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirmation;
+            if (Build.VERSION.SDK_INT >= 33)
+                confirmation = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+            else confirmation = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirmation != null) startActivity(confirmation);
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            if (pendingUpdateVersion != null)
+                pendingUpdateApk = new File(new File(getCacheDir(), "updates"), "best-todo-" + pendingUpdateVersion + ".apk");
+            notifyUpdate("downloaded", pendingUpdateVersion, null);
+        } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            try {
+                ApkUpdater.clearUpdatesCache(this);
+            } catch (IOException ignored) {
+                // キャッシュ掃除に失敗しても更新結果は変えない
+            }
+        } else {
+            updateError(pendingUpdateVersion);
+        }
+    }
+
+    private void updateError(String version) {
+        if (isFinishing() || isDestroyed()) return;
+        notifyUpdate("error", version, null);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.update_failed_title)
+                .setMessage(R.string.update_failed_detail)
+                .setPositiveButton(R.string.open_download_page, (dialog, which) -> openReleasePage(version))
+                .setNegativeButton(R.string.later, null)
+                .show();
+    }
+
+    private void openReleasePage(String version) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(UpdateCheck.RELEASES_URL + "/tag/v" + version)));
+        } catch (ActivityNotFoundException ignored) {
+            // ブラウザが無い端末では何もしない
+        }
+    }
+
+    private void notifyUpdate(String status, String version, Integer percent) {
+        if (webView == null) return;
+        String json = updateResult(status, version, percent);
+        webView.evaluateJavascript("window.bestTodoAndroidUpdateResult?.(" + json + ")", null);
+    }
+
+    private static String updateResult(String status, String version) {
+        return updateResult(status, version, null);
+    }
+
+    private static String updateResult(String status, String version, Integer percent) {
+        return "{\"status\":\"" + status + "\",\"version\":\""
+                + (version == null ? "" : version) + "\""
+                + (percent == null ? "" : ",\"percent\":" + percent) + "}";
+    }
+
+    private boolean hasDownloadedUpdate() {
+        return pendingUpdateApk != null && pendingUpdateApk.isFile();
     }
 
     private String currentVersion() {

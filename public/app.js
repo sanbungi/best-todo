@@ -2103,7 +2103,26 @@ const appShell =
     info: async () => JSON.parse(window.AndroidApp.info()),
     checkForUpdates: () =>
       new Promise((resolve) => {
-        window.bestTodoAndroidUpdateResult = resolve;
+        let settled = false;
+        let showedProgress = false;
+        window.bestTodoAndroidUpdateResult = (result) => {
+          if (result.status === 'downloading') {
+            if (!showedProgress) {
+              showedProgress = true;
+              toast(tr('updateDownloading', { version: result.version }));
+            }
+            return;
+          }
+          if (settled) {
+            if (result.status === 'downloaded' || result.status === 'error')
+              toast(
+                tr(updateMessages[result.status] ?? 'updateFailed', { version: result.version }),
+              );
+            return;
+          }
+          settled = true;
+          resolve(result);
+        };
         window.AndroidApp.checkForUpdates();
       }),
   });

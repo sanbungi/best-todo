@@ -1,6 +1,11 @@
 <resources>
     <string name="update_available">Best ToDo %1$s is available</string>
-    <string name="update_available_detail">Open the release page and install the new APK over this app. Your data is kept.</string>
+    <string name="update_available_detail">Download and verify the update, then install it. Your data is kept.</string>
+    <string name="download_install">Download and install</string>
+    <string name="install_update">Install update</string>
+    <string name="update_downloaded_detail">The verified update is ready to install.</string>
+    <string name="update_failed_title">Update could not be installed</string>
+    <string name="update_failed_detail">The download, verification, or installation failed. You can open the release page to download the APK manually.</string>
     <string name="open_download_page">Open download page</string>
     <string name="later">Later</string>
 </resources>

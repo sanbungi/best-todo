@@ -35,4 +35,22 @@ public class UpdateCheckTest {
         assertTrue(UpdateCheck.isNewer("1.0.0-beta.10", "1.0.0-beta.2"));
         assertTrue(UpdateCheck.isNewer("1.0.0-rc.1", "1.0.0-beta.2"));
     }
+
+    @Test
+    public void buildsReleaseAssetUrls() {
+        assertEquals("https://github.com/sanbungi/best-todo/releases/download/v1.2.3/best-todo-1.2.3.apk",
+                UpdateCheck.apkUrl("1.2.3"));
+        assertEquals("https://github.com/sanbungi/best-todo/releases/download/v1.2.3/SHA256SUMS",
+                UpdateCheck.checksumsUrl("1.2.3"));
+    }
+
+    @Test
+    public void readsSha256sumEntriesInTextAndBinaryMode() {
+        String hash = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        assertEquals(hash.toLowerCase(), UpdateCheck.sha256For(hash + "  app.apk\n", "app.apk"));
+        assertEquals(hash.toLowerCase(), UpdateCheck.sha256For(hash + " *app.apk\n", "app.apk"));
+        assertNull(UpdateCheck.sha256For(hash + "  other.apk\n", "app.apk"));
+        assertNull(UpdateCheck.sha256For("not-a-hash  app.apk\n", "app.apk"));
+        assertNull(UpdateCheck.sha256For(hash + " app.apk\n", "app.apk"));
+    }
 }
