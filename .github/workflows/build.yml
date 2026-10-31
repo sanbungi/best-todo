@@ -86,6 +86,12 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v5
+      # タグのAPKは自己更新で使うため、debug鍵での署名を防ぐ
+      - name: Require release signing key
+        if: startsWith(github.ref, 'refs/tags/v') && env.HAS_KEYSTORE != 'true'
+        run: |
+          echo "::error::タグのAPKにはリリース署名鍵が必要です。ANDROID_KEYSTORE_BASE64 を設定してください"
+          exit 1
       - name: Version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
@@ -152,6 +158,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          apk="best-todo-${GITHUB_REF_NAME#v}.apk"
+          if [[ ! -f "$apk" ]]; then
+            echo "::error::リリース用APK '$apk' がありません"
+            exit 1
+          fi
           sha256sum * > SHA256SUMS
+          if ! grep -Fqx "$(sha256sum "$apk")" SHA256SUMS; then
+            echo "::error::SHA256SUMS に '$apk' のチェックサムがありません"
+            exit 1
+          fi
           prerelease=$([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease || true)
           gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --generate-notes $prerelease
