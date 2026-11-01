@@ -1,8 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
 import updater from 'electron-updater';
-import { watch } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync, watch } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFrontendServer } from '../src/frontend-server.js';
+import { updateKind } from './update-kind.js';
 
 // A stable origin keeps browser storage and the backend CORS allowlist predictable.
 const origin = 'http://127.0.0.1:17880';
@@ -21,6 +23,8 @@ const nativeText = {
     portInUse: 'ポート17880が使用されています。使用中のアプリを終了して再起動してください。',
     updateReady: 'Best ToDo {version} の準備ができました。',
     updateReadyDetail: '今すぐ再起動して更新するか、次回の終了時に更新します。',
+    updateReadyDebDetail: '再起動して更新すると、管理者のパスワードを求められます。',
+    updateFailed: 'Best ToDo {version} をインストールできませんでした。',
     restartNow: '再起動して更新',
     updateAvailable: 'Best ToDo {version} が公開されています。',
     updateAvailableDetail:
@@ -38,6 +42,9 @@ const nativeText = {
     portInUse: 'Port 17880 is in use. Quit the app using it and start Best ToDo again.',
     updateReady: 'Best ToDo {version} is ready to install.',
     updateReadyDetail: 'Restart now to update, or it will be installed the next time you quit.',
+    updateReadyDebDetail:
+      'You will be asked for your administrator password to install the update.',
+    updateFailed: 'Best ToDo {version} could not be installed.',
     restartNow: 'Restart and update',
     updateAvailable: 'Best ToDo {version} is available.',
     updateAvailableDetail:
@@ -88,13 +95,52 @@ function createWindow() {
   return window.loadURL(origin);
 }
 
-// Only the NSIS installer and AppImage can replace themselves; other packages (.deb) just announce new releases.
-const canInstall = process.platform === 'win32' || Boolean(process.env.APPIMAGE);
+function isWritableDirectory(directory) {
+  try {
+    accessSync(directory, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasGraphicalSudo() {
+  const directories = (process.env.PATH ?? '').split(path.delimiter);
+  return directories.some((directory) =>
+    ['pkexec', 'gksudo', 'kdesudo'].some((command) => {
+      try {
+        accessSync(path.join(directory, command), constants.X_OK);
+        return statSync(path.join(directory, command)).isFile();
+      } catch {
+        return false;
+      }
+    }),
+  );
+}
+
+function readPackageType() {
+  try {
+    return readFileSync(path.join(process.resourcesPath, 'package-type'), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+const appImage = process.env.APPIMAGE;
+const updateType = updateKind({
+  platform: process.platform,
+  appImage,
+  appImageWritable: appImage ? isWritableDirectory(path.dirname(appImage)) : false,
+  packageType: readPackageType(),
+  hasGraphicalSudo: hasGraphicalSudo(),
+});
+const canInstall = updateType !== null;
 const updatesEnabled = app.isPackaged && !process.env.BEST_TODO_DISABLE_UPDATES;
 let downloadedVersion = null;
 // Automatic checks prompt once per version; a manual check clears this so it prompts again.
 let promptedVersion = null;
 let prompting = false;
+let installAttemptPending = false;
 
 async function prompt(version, message, detail, buttons) {
   if (prompting || promptedVersion === version) return false;
@@ -112,18 +158,21 @@ async function prompt(version, message, detail, buttons) {
 }
 
 async function offerRestart(text, version) {
-  const restart = await prompt(
-    version,
-    text.updateReady.replace('{version}', version),
-    text.updateReadyDetail,
-    [text.restartNow, text.later],
-  );
-  if (restart) updater.autoUpdater.quitAndInstall();
+  const detail = updateType === 'deb' ? text.updateReadyDebDetail : text.updateReadyDetail;
+  const restart = await prompt(version, text.updateReady.replace('{version}', version), detail, [
+    text.restartNow,
+    text.later,
+  ]);
+  if (restart) {
+    installAttemptPending = true;
+    updater.autoUpdater.quitAndInstall();
+  }
 }
 
 function setupUpdates(text) {
   const { autoUpdater } = updater;
   autoUpdater.autoDownload = canInstall;
+  if (updateType === 'deb') autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.on('update-available', async ({ version }) => {
     if (canInstall) return;
     const open = await prompt(
@@ -139,7 +188,22 @@ function setupUpdates(text) {
     offerRestart(text, version);
   });
   // Offline or unreachable GitHub must never get in the way of using the app.
-  autoUpdater.on('error', (error) => console.error('Update check failed:', error.message));
+  autoUpdater.on('error', async (error) => {
+    if (installAttemptPending) {
+      installAttemptPending = false;
+      console.error('Update installation failed:', error.message);
+      promptedVersion = null;
+      const open = await prompt(
+        downloadedVersion,
+        text.updateFailed.replace('{version}', downloadedVersion),
+        text.updateAvailableDetail,
+        [text.openDownloadPage, text.later],
+      );
+      if (open) shell.openExternal(`${releasesUrl}/tag/v${downloadedVersion}`);
+      return;
+    }
+    console.error('Update check failed:', error.message);
+  });
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
   check();
   updateTimer = setInterval(check, updateInterval);
