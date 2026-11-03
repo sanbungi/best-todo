@@ -271,6 +271,7 @@ public class MainActivity extends Activity {
                 .setMessage(R.string.update_available_detail)
                 .setPositiveButton(R.string.download_install, (dialog, which) -> beginUpdateDownload(version))
                 .setNegativeButton(R.string.later, null)
+                .setNeutralButton(R.string.release_notes, (dialog, which) -> openReleasePage(version))
                 .show();
     }
 
@@ -331,7 +332,8 @@ public class MainActivity extends Activity {
                 .setTitle(getString(R.string.update_available, pendingUpdateVersion))
                 .setMessage(R.string.update_downloaded_detail)
                 .setPositiveButton(R.string.install_update, (dialog, which) -> installPendingUpdate())
-                .setNegativeButton(R.string.open_download_page, (dialog, which) -> openReleasePage(pendingUpdateVersion))
+                .setNegativeButton(R.string.later, null)
+                .setNeutralButton(R.string.release_notes, (dialog, which) -> openReleasePage(pendingUpdateVersion))
                 .show();
     }
 
@@ -382,7 +384,7 @@ public class MainActivity extends Activity {
     private void notifyUpdate(String status, String version, Integer percent) {
         if (webView == null) return;
         String json = updateResult(status, version, percent);
-        webView.evaluateJavascript("window.bestTodoAndroidUpdateResult?.(" + json + ")", null);
+        webView.evaluateJavascript("window.bestTodoAndroidUpdateStatus?.(" + json + ")", null);
     }
 
     private static String updateResult(String status, String version) {

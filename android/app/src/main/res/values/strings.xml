@@ -7,5 +7,6 @@
     <string name="update_failed_title">Update could not be installed</string>
     <string name="update_failed_detail">The download, verification, or installation failed. You can open the release page to download the APK manually.</string>
     <string name="open_download_page">Open download page</string>
+    <string name="release_notes">Release notes</string>
     <string name="later">Later</string>
 </resources>

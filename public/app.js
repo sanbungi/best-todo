@@ -72,6 +72,7 @@ const state = {
   // Version info from the desktop or Android app shell; null in a plain browser.
   appInfo: null,
   checkingUpdates: false,
+  updateStatus: null,
   // This client's build ({version, commit}, or null when unknown); undefined while loading.
   clientBuild: undefined,
   checkedServerInfo: false,
@@ -2104,29 +2105,40 @@ const appShell =
     setBetaUpdates: async (beta) => window.AndroidApp.setBetaUpdates(beta),
     checkForUpdates: () =>
       new Promise((resolve) => {
-        let settled = false;
-        let showedProgress = false;
-        window.bestTodoAndroidUpdateResult = (result) => {
-          if (result.status === 'downloading') {
-            if (!showedProgress) {
-              showedProgress = true;
-              toast(tr('updateDownloading', { version: result.version }));
-            }
-            return;
-          }
-          if (settled) {
-            if (result.status === 'downloaded' || result.status === 'error')
-              toast(
-                tr(updateMessages[result.status] ?? 'updateFailed', { version: result.version }),
-              );
-            return;
-          }
-          settled = true;
-          resolve(result);
-        };
+        window.bestTodoAndroidUpdateResult = resolve;
         window.AndroidApp.checkForUpdates();
       }),
+    onUpdateStatus: (callback) => {
+      window.bestTodoAndroidUpdateStatus = callback;
+    },
   });
+appShell?.onUpdateStatus?.((status) => {
+  state.updateStatus = status;
+  updateAppStatus();
+});
+function updateAppStatus() {
+  const status = state.updateStatus;
+  const container = $('[data-update-status]');
+  if (!container || !status) return;
+  if (!['downloading', 'downloaded', 'error'].includes(status.status)) return;
+  container.innerHTML = renderUpdateStatus();
+  const button = $('[data-check-updates]');
+  if (button)
+    button.textContent = status.status === 'downloaded' ? tr('installUpdate') : tr('checkUpdates');
+}
+function renderUpdateStatus() {
+  const status = state.updateStatus;
+  if (status?.status === 'downloading') {
+    const value = Number.isInteger(status.percent)
+      ? ` value="${Math.max(0, Math.min(100, status.percent))}"`
+      : '';
+    return `<span>${tr('updateDownloading', { version: esc(status.version || '') })}</span><progress max="100"${value} aria-label="${tr('updateProgress')}"></progress>`;
+  }
+  if (status?.status === 'downloaded')
+    return tr('updateDownloaded', { version: esc(status.version || '') });
+  if (status?.status === 'error') return tr('updateInstallFailed');
+  return '';
+}
 const updateMessages = {
   latest: 'upToDate',
   downloading: 'updateDownloading',
@@ -2216,7 +2228,7 @@ function serverSettings() {
     ? panel(
         tr('appPanel'),
         state.appInfo.updates ? tr('appDescription') : tr('updatesUnavailable'),
-        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><label class="check-option"><input type="checkbox" data-beta-updates ${state.appInfo.beta ? 'checked' : ''} ${state.appInfo.updates ? '' : 'disabled'}> ${tr('betaUpdates')} <small>${tr('betaUpdatesDescription')}</small></label><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
+        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)} <a href="https://github.com/sanbungi/best-todo/releases/tag/v${esc(encodeURIComponent(state.appInfo.version))}" target="_blank" rel="noopener">${tr('releaseNotes')}</a></dd></div></dl><div class="update-status" data-update-status>${renderUpdateStatus()}</div><label class="check-option"><input type="checkbox" data-beta-updates ${state.appInfo.beta ? 'checked' : ''} ${state.appInfo.updates ? '' : 'disabled'}> ${tr('betaUpdates')} <small>${tr('betaUpdatesDescription')}</small></label><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : state.updateStatus?.status === 'downloaded' ? tr('installUpdate') : tr('checkUpdates')}</button></div>`,
       )
     : '';
   return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${privatePanel}${display}${appPanel}${versions}${connection}${passkeyPanel}${sessions}${data}</div></main>`;

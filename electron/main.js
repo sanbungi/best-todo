@@ -24,6 +24,7 @@ const nativeText = {
     updateReady: 'Best ToDo {version} の準備ができました。',
     updateReadyDetail: '今すぐ再起動して更新するか、次回の終了時に更新します。',
     updateReadyDebDetail: '再起動して更新すると、管理者のパスワードを求められます。',
+    releaseNotes: 'リリースノート',
     updateFailed: 'Best ToDo {version} をインストールできませんでした。',
     restartNow: '再起動して更新',
     updateAvailable: 'Best ToDo {version} が公開されています。',
@@ -44,6 +45,7 @@ const nativeText = {
     updateReadyDetail: 'Restart now to update, or it will be installed the next time you quit.',
     updateReadyDebDetail:
       'You will be asked for your administrator password to install the update.',
+    releaseNotes: 'Release notes',
     updateFailed: 'Best ToDo {version} could not be installed.',
     restartNow: 'Restart and update',
     updateAvailable: 'Best ToDo {version} is available.',
@@ -147,6 +149,7 @@ function readBetaSetting() {
 }
 let betaUpdates = readBetaSetting();
 let downloadedVersion = null;
+let availableVersion = null;
 // Automatic checks prompt once per version; a manual check clears this so it prompts again.
 let promptedVersion = null;
 let prompting = false;
@@ -161,7 +164,7 @@ async function prompt(version, message, detail, buttons) {
     const { response } = await (window
       ? dialog.showMessageBox(window, options)
       : dialog.showMessageBox(options));
-    return response === 0;
+    return response;
   } finally {
     prompting = false;
   }
@@ -169,11 +172,13 @@ async function prompt(version, message, detail, buttons) {
 
 async function offerRestart(text, version) {
   const detail = updateType === 'deb' ? text.updateReadyDebDetail : text.updateReadyDetail;
-  const restart = await prompt(version, text.updateReady.replace('{version}', version), detail, [
+  const response = await prompt(version, text.updateReady.replace('{version}', version), detail, [
     text.restartNow,
     text.later,
+    text.releaseNotes,
   ]);
-  if (restart) {
+  if (response === 2) shell.openExternal(`${releasesUrl}/tag/v${version}`);
+  if (response === 0) {
     installAttemptPending = true;
     updater.autoUpdater.quitAndInstall();
   }
@@ -184,7 +189,10 @@ function setupUpdates(text) {
   autoUpdater.allowPrerelease = betaUpdates;
   autoUpdater.autoDownload = canInstall;
   if (updateType === 'deb') autoUpdater.autoInstallOnAppQuit = false;
+  let lastProgress = null;
   autoUpdater.on('update-available', async ({ version }) => {
+    availableVersion = version;
+    lastProgress = null;
     if (canInstall) return;
     const open = await prompt(
       version,
@@ -192,10 +200,17 @@ function setupUpdates(text) {
       text.updateAvailableDetail,
       [text.openDownloadPage, text.later],
     );
-    if (open) shell.openExternal(`${releasesUrl}/tag/v${version}`);
+    if (open === 0) shell.openExternal(`${releasesUrl}/tag/v${version}`);
+  });
+  autoUpdater.on('download-progress', ({ percent }) => {
+    const rounded = Math.round(percent);
+    if (rounded === lastProgress) return;
+    lastProgress = rounded;
+    sendUpdateStatus({ status: 'downloading', version: availableVersion, percent: rounded });
   });
   autoUpdater.on('update-downloaded', ({ version }) => {
     downloadedVersion = version;
+    sendUpdateStatus({ status: 'downloaded', version });
     offerRestart(text, version);
   });
   // Offline or unreachable GitHub must never get in the way of using the app.
@@ -203,6 +218,7 @@ function setupUpdates(text) {
     if (installAttemptPending) {
       installAttemptPending = false;
       console.error('Update installation failed:', error.message);
+      sendUpdateStatus({ status: 'error', version: downloadedVersion });
       promptedVersion = null;
       const open = await prompt(
         downloadedVersion,
@@ -210,7 +226,7 @@ function setupUpdates(text) {
         text.updateAvailableDetail,
         [text.openDownloadPage, text.later],
       );
-      if (open) shell.openExternal(`${releasesUrl}/tag/v${downloadedVersion}`);
+      if (open === 0) shell.openExternal(`${releasesUrl}/tag/v${downloadedVersion}`);
       return;
     }
     console.error('Update check failed:', error.message);
@@ -218,6 +234,11 @@ function setupUpdates(text) {
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
   check();
   updateTimer = setInterval(check, updateInterval);
+}
+
+function sendUpdateStatus(status) {
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
+  window.webContents.send('desktop:update-status', status);
 }
 
 // Backs the "check for updates" button in the page's settings; the result drives its message.
