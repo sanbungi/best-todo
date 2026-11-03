@@ -33,12 +33,20 @@ import android.widget.FrameLayout;
 import java.io.IOException;
 import java.io.File;
 import java.io.InputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     // public/style.css の :root background と揃える
@@ -202,6 +210,11 @@ public class MainActivity extends Activity {
     }
 
     private String fetchLatestVersion() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        return prefs.getBoolean("beta", false) ? fetchNewestBetaVersion() : fetchStableVersion();
+    }
+
+    private String fetchStableVersion() {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(UpdateCheck.RELEASES_URL + "/latest").openConnection();
@@ -213,6 +226,38 @@ public class MainActivity extends Activity {
             if (code < 300 || code >= 400) return null;
             return UpdateCheck.versionFromLocation(connection.getHeaderField("Location"));
         } catch (IOException e) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    /** ベータ設定時は API の全リリースから最新タグを読む。 */
+    private String fetchNewestBetaVersion() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(
+                    "https://api.github.com/repos/sanbungi/best-todo/releases?per_page=20").openConnection();
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(10000);
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+            StringBuilder body = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) body.append(line);
+            }
+            JSONArray releases = new JSONArray(body.toString());
+            List<String> tags = new ArrayList<>();
+            for (int i = 0; i < releases.length(); i++) {
+                JSONObject release = releases.getJSONObject(i);
+                if (!release.optBoolean("draft", false)) tags.add(release.optString("tag_name", null));
+            }
+            return UpdateCheck.newestVersion(tags);
+        } catch (Exception ignored) {
+            // オフラインや API 制限では更新確認だけを失敗させる
             return null;
         } finally {
             if (connection != null) connection.disconnect();
@@ -373,7 +418,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String info() {
             String version = currentVersion();
-            return "{\"version\":\"" + (version == null ? "" : version) + "\",\"updates\":true}";
+            boolean beta = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("beta", false);
+            return "{\"version\":\"" + (version == null ? "" : version)
+                    + "\",\"updates\":true,\"beta\":" + beta + "}";
+        }
+
+        @JavascriptInterface
+        public void setBetaUpdates(boolean beta) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("beta", beta).apply();
         }
 
         /** パスキーは接続先のドメインに属するため、パスキー管理機能のあるブラウザで接続先のページを開く。 */

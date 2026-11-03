@@ -1,10 +1,10 @@
-// The page stays sandboxed; this exposes only version info, the manual update check and the
-// result of a passkey sign-in finished in the system browser.
+// The page stays sandboxed; this exposes update settings and passkey results from the system browser.
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('bestTodoDesktop', {
   info: () => ipcRenderer.invoke('desktop:info'),
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
+  setBetaUpdates: (beta) => ipcRenderer.invoke('desktop:set-beta', beta),
   onPasskeyResult: (callback) =>
     ipcRenderer.on('desktop:passkey', (_event, result) => callback(result)),
 });

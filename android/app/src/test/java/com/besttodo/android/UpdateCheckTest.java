@@ -7,6 +7,9 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 public class UpdateCheckTest {
     @Test
     public void versionComesFromTheLatestReleaseRedirect() {
@@ -34,6 +37,16 @@ public class UpdateCheckTest {
         assertFalse(UpdateCheck.isNewer("1.0.0-beta.2", "1.0.0"));
         assertTrue(UpdateCheck.isNewer("1.0.0-beta.10", "1.0.0-beta.2"));
         assertTrue(UpdateCheck.isNewer("1.0.0-rc.1", "1.0.0-beta.2"));
+    }
+
+    @Test
+    public void selectsNewestValidReleaseTag() {
+        assertEquals("1.2.3", UpdateCheck.newestVersion(Arrays.asList(
+                "v1.2.3-beta.2", "v1.2.2", "v1.2.3", "nightly", "v1.3")));
+        assertEquals("1.2.3-beta.10", UpdateCheck.newestVersion(Arrays.asList(
+                "v1.2.3-beta.2", "v1.2.3-beta.10", "invalid")));
+        assertNull(UpdateCheck.newestVersion(Collections.<String>emptyList()));
+        assertNull(UpdateCheck.newestVersion(Arrays.asList("nightly", "v1.2")));
     }
 
     @Test

@@ -31,6 +31,7 @@ test(
         'checkForUpdates',
         'info',
         'onPasskeyResult',
+        'setBetaUpdates',
       ]);
       const info = await page.evaluate(() => window.bestTodoDesktop.info());
       assert.match(info.version, /^\d+\.\d+\.\d+/);

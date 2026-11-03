@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
 import updater from 'electron-updater';
-import { accessSync, constants, readFileSync, statSync, watch } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync, watch, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFrontendServer } from '../src/frontend-server.js';
@@ -136,6 +136,16 @@ const updateType = updateKind({
 });
 const canInstall = updateType !== null;
 const updatesEnabled = app.isPackaged && !process.env.BEST_TODO_DISABLE_UPDATES;
+const updateSettingsPath = path.join(app.getPath('userData'), 'update-settings.json');
+function readBetaSetting() {
+  try {
+    const settings = JSON.parse(readFileSync(updateSettingsPath, 'utf8'));
+    return typeof settings.beta === 'boolean' ? settings.beta : false;
+  } catch {
+    return false;
+  }
+}
+let betaUpdates = readBetaSetting();
 let downloadedVersion = null;
 // Automatic checks prompt once per version; a manual check clears this so it prompts again.
 let promptedVersion = null;
@@ -171,6 +181,7 @@ async function offerRestart(text, version) {
 
 function setupUpdates(text) {
   const { autoUpdater } = updater;
+  autoUpdater.allowPrerelease = betaUpdates;
   autoUpdater.autoDownload = canInstall;
   if (updateType === 'deb') autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.on('update-available', async ({ version }) => {
@@ -282,11 +293,26 @@ if (!app.requestSingleInstanceLock()) {
           },
         ]),
       );
-      // Only our own page may ask; the handlers expose nothing beyond the version and update status.
+      // Only our own page may read or change the update settings.
       const fromApp = (event) => new URL(event.senderFrame?.url ?? 'about:blank').origin === origin;
       ipcMain.handle('desktop:info', (event) =>
-        fromApp(event) ? { version: app.getVersion(), updates: updatesEnabled } : null,
+        fromApp(event)
+          ? { version: app.getVersion(), updates: updatesEnabled, beta: betaUpdates }
+          : null,
       );
+      ipcMain.handle('desktop:set-beta', (event, beta) => {
+        if (!fromApp(event) || typeof beta !== 'boolean') return false;
+        betaUpdates = beta;
+        try {
+          writeFileSync(updateSettingsPath, JSON.stringify({ beta }), 'utf8');
+        } catch {
+          betaUpdates = readBetaSetting();
+          return false;
+        }
+        updater.autoUpdater.allowPrerelease = betaUpdates;
+        promptedVersion = null;
+        return true;
+      });
       ipcMain.handle('desktop:check-updates', (event) =>
         fromApp(event) ? checkForUpdatesManually(text) : { status: 'unsupported' },
       );

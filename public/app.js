@@ -2096,11 +2096,12 @@ function bindDoc() {
   editor.addEventListener('keyup', () => (d.sel = liveEditor.selection()));
   editor.addEventListener('mouseup', () => (d.sel = liveEditor.selection()));
 }
-// The desktop preload and the Android WebView bridge expose the same two calls to the settings page.
+// The desktop preload and Android bridge expose the same update settings calls to the page.
 const appShell =
   window.bestTodoDesktop ??
   (window.AndroidApp && {
     info: async () => JSON.parse(window.AndroidApp.info()),
+    setBetaUpdates: async (beta) => window.AndroidApp.setBetaUpdates(beta),
     checkForUpdates: () =>
       new Promise((resolve) => {
         let settled = false;
@@ -2215,7 +2216,7 @@ function serverSettings() {
     ? panel(
         tr('appPanel'),
         state.appInfo.updates ? tr('appDescription') : tr('updatesUnavailable'),
-        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
+        `<dl class="info-list"><div><dt>${tr('appVersion')}</dt><dd>${esc(state.appInfo.version)}</dd></div></dl><label class="check-option"><input type="checkbox" data-beta-updates ${state.appInfo.beta ? 'checked' : ''} ${state.appInfo.updates ? '' : 'disabled'}> ${tr('betaUpdates')} <small>${tr('betaUpdatesDescription')}</small></label><div class="panel-actions"><button type="button" class="btn" data-check-updates ${state.appInfo.updates && !state.checkingUpdates ? '' : 'disabled'}>${state.checkingUpdates ? tr('checkingUpdates') : tr('checkUpdates')}</button></div>`,
       )
     : '';
   return `<main class="server-main"><header><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><div><h1>${tr('serverSettings')}</h1><p>${tr('serverSettingsDescription')}</p></div></div></header><div class="server-panels">${workspace}${privatePanel}${display}${appPanel}${versions}${connection}${passkeyPanel}${sessions}${data}</div></main>`;
@@ -2840,6 +2841,14 @@ function bind() {
             state.checkingUpdates = false;
             if (state.view === 'server') render();
           }
+        });
+    if ($('[data-beta-updates]'))
+      $('[data-beta-updates]').onchange = (event) =>
+        run(async () => {
+          const beta = event.target.checked;
+          const saved = await appShell.setBetaUpdates(beta);
+          state.appInfo.beta = saved === false ? !beta : beta;
+          render();
         });
     $('#settings-language').onchange = (event) => {
       setLanguage(event.target.value);

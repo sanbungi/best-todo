@@ -1,6 +1,7 @@
 package com.besttodo.android;
 
 import java.util.Locale;
+import java.util.List;
 
 /** Android に依存しない更新判定。単体テストから直接呼べるようにしている。 */
 final class UpdateCheck {
@@ -36,7 +37,22 @@ final class UpdateCheck {
         if (location == null) return null;
         int index = location.lastIndexOf("/releases/tag/");
         if (index < 0) return null;
-        String tag = location.substring(index + "/releases/tag/".length());
+        return versionFromTag(location.substring(index + "/releases/tag/".length()));
+    }
+
+    /** Release API のタグから、最も新しい形式のバージョンを選ぶ。 */
+    static String newestVersion(List<String> tags) {
+        String newest = null;
+        if (tags == null) return null;
+        for (String tag : tags) {
+            String version = versionFromTag(tag);
+            if (version != null && (newest == null || isNewer(version, newest))) newest = version;
+        }
+        return newest;
+    }
+
+    private static String versionFromTag(String tag) {
+        if (tag == null) return null;
         if (tag.startsWith("v")) tag = tag.substring(1);
         return tag.matches("\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?") ? tag : null;
     }

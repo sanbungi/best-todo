@@ -137,7 +137,9 @@ final class ApkUpdater {
             throw new IOException("APK package mismatch");
         long installedCode = versionCode(installed);
         long archiveCode = versionCode(archive);
-        if (archiveCode <= installedCode) throw new IOException("APK version is not newer");
+        if (archiveCode < installedCode || archive.versionName == null || installed.versionName == null
+                || !UpdateCheck.isNewer(archive.versionName, installed.versionName))
+            throw new IOException("APK version is not newer");
         if (!signatures(archive).equals(signatures(installed))) throw new IOException("APK signer mismatch");
     }
 
