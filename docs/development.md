@@ -119,7 +119,7 @@ cd android
 - `usesCleartextTraffic=false`、WebViewもmixed content禁止です。本番バックエンドはHTTPSで指定してください。
 - パスキーは既定のブラウザで開き、`com.besttodo.android://passkey` のリンクでアプリに戻ります（`launchMode="singleTask"`）。
 - バージョンは `package.json` の `version` から決まります（versionCodeは `major*10000+minor*100+patch`）。
-- release APKは環境変数 `ANDROID_KEYSTORE_FILE` などでkeystoreを指定するとその鍵で署名され、未指定の場合はdebug鍵で署名されます。
+- release APKは環境変数 `ANDROID_KEYSTORE_FILE` などでkeystoreを指定するとその鍵で署名され、未指定の場合はdebug鍵で署名されます（CIのタグビルドではkeystoreが必須です）。
 - Android Studioで `android/` を開いてビルドすることもできます（初回はAndroid Gradle Plugin等のダウンロードにネット接続が必要）。
 
 ## CI / リリース
@@ -135,11 +135,11 @@ cd android
 git tag v1.2.3 && git push origin v1.2.3
 ```
 
-タグからバージョンが決まり、CI内で `package.json` とAndroidのversionName/versionCodeがそのタグの値になります（コミットはされません）。`-` を含むタグ（例: `v1.2.0-rc.1`）はprereleaseになります。本番デプロイはタグではなくmainへのpushで `deploy.yml` が行います。
+タグからバージョンが決まり、CI内で `package.json` とAndroidのversionName/versionCodeがそのタグの値になります（コミットはされません）。`-` を含むタグ（例: `v1.2.0-rc.1`）はprereleaseになります。本番デプロイはタグではなくmainへのpushで `deploy.yml` が行います。リリース手順と自己更新のテスト方法は [AGENTS.md](../AGENTS.md#リリース手順) にまとめています。
 
 ### Android release APK の署名鍵
 
-Androidのrelease APKを常に同じ鍵で署名するには、リポジトリのSecretsに次の3つを登録します。未登録の場合は実行のたびに異なるdebug鍵で署名されるため、更新時にアンインストールが必要です。
+Androidのrelease APKを常に同じ鍵で署名するには、リポジトリのSecretsに次の3つを登録します。未登録の場合、mainのビルドは実行のたびに異なるdebug鍵で署名され、タグのビルドは失敗します（アプリ内更新は同じ署名でないと上書きできないため）。
 
 ```sh
 # リポジトリ外に作成する（*.jks はgitignore済みだが、コミットしないこと）。対話入力は使わない
