@@ -20,13 +20,15 @@ const json = (res, status, value, headers = {}) => {
   });
   res.end(JSON.stringify(value));
 };
-const html = (res, status, value) => {
+// formAction: extra CSP form-action sources. Browsers apply form-action to the redirect that
+// follows a form POST, so the consent page must also allow the client's redirect URI.
+const html = (res, status, value, formAction = []) => {
   const nonce = /<script nonce="([^"]+)"/.exec(value)?.[1];
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}';` : ''} connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+    'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}';` : ''} connect-src 'self'; style-src 'unsafe-inline'; form-action ${["'self'", ...formAction].join(' ')}; base-uri 'none'; frame-ancestors 'none'`,
     // Not "no-referrer": under it browsers send `Origin: null` on the pages' form POSTs, which the
     // Origin checks reject. "same-origin" still keeps the query string from leaving this origin.
     'Referrer-Policy': 'same-origin',
@@ -598,7 +600,14 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
         ),
       );
     }
-    return html(res, 200, consentPage(client.client_name, requested, fields, browser.csrf));
+    return html(res, 200, consentPage(client.client_name, requested, fields, browser.csrf), [
+      formActionSource(redirect),
+    ]);
+  }
+  // The redirect URI is already an exact registered match; non-web schemes are allowed by scheme.
+  function formActionSource(uri) {
+    const u = new URL(uri);
+    return ['http:', 'https:'].includes(u.protocol) ? u.origin : u.protocol;
   }
   function page(content) {
     const nonce = randomToken();

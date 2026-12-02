@@ -38,7 +38,8 @@ test(
           {
             client_id: 'passkey-e2e',
             client_name: 'Passkey test',
-            redirect_uris: [`${site}/callback`],
+            // The second URI is on another origin, like claude.ai's callback is in production.
+            redirect_uris: [`${site}/callback`, `http://127.0.0.1:${port}/callback`],
             token_endpoint_auth_method: 'none',
           },
         ]),
@@ -104,11 +105,12 @@ test(
       await page.getByRole('textbox').fill('MCP E2E key');
       await page.locator('[data-start]').click();
       await page.waitForURL(`${site}/callback?**`);
+      const clientCallback = `http://127.0.0.1:${port}/callback`;
       await page.goto(
         `${site}/mcp/authorize?${new URLSearchParams({
           response_type: 'code',
           client_id: 'passkey-e2e',
-          redirect_uri: callback,
+          redirect_uri: clientCallback,
           state: 'browser-passkey-state',
           scope: 'read create update',
           resource: `${site}/mcp`,
@@ -120,7 +122,7 @@ test(
       await page.getByText('許可する範囲').waitFor();
       // A real browser submits the consent form; its Origin must pass the server's checks.
       await page.getByRole('button', { name: '許可する', exact: true }).click();
-      await page.waitForURL(`${callback}?**`);
+      await page.waitForURL(`${clientCallback}?**`);
       const approved = new URL(page.url());
       assert.equal(approved.searchParams.get('state'), 'browser-passkey-state');
       assert.ok(approved.searchParams.get('code'), 'consent returns an authorization code');
