@@ -118,6 +118,12 @@ test(
       );
       await page.getByRole('button', { name: 'パスキーでログイン' }).click();
       await page.getByText('許可する範囲').waitFor();
+      // A real browser submits the consent form; its Origin must pass the server's checks.
+      await page.getByRole('button', { name: '許可する', exact: true }).click();
+      await page.waitForURL(`${callback}?**`);
+      const approved = new URL(page.url());
+      assert.equal(approved.searchParams.get('state'), 'browser-passkey-state');
+      assert.ok(approved.searchParams.get('code'), 'consent returns an authorization code');
       assert.deepEqual(errors, []);
     } finally {
       await browser?.close();

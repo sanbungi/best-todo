@@ -27,7 +27,9 @@ const html = (res, status, value) => {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}';` : ''} connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-    'Referrer-Policy': 'no-referrer',
+    // Not "no-referrer": under it browsers send `Origin: null` on the pages' form POSTs, which the
+    // Origin checks reject. "same-origin" still keeps the query string from leaving this origin.
+    'Referrer-Policy': 'same-origin',
   });
   res.end(value);
 };

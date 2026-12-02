@@ -103,6 +103,8 @@ async function loginAndApprove(
   });
   let response = await fetch(`${origin}/mcp/authorize?${params}`);
   assert.equal(response.status, 200);
+  // Under "no-referrer" browsers send `Origin: null` on the consent form's POST.
+  assert.equal(response.headers.get('referrer-policy'), 'same-origin');
   let cookie = response.headers.get('set-cookie').split(';')[0];
   let form = hidden(await response.text());
   response = await fetch(`${origin}/mcp/login`, {
