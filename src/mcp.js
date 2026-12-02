@@ -1235,7 +1235,14 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
     const p = url.pathname;
     if (p.startsWith('/mcp')) {
       if (!allowRequest(req, res)) return true;
-      if (req.headers.origin && req.headers.origin !== new URL(canonical.href).origin) {
+      // Browsers may attach an Origin (e.g. "null") to the GET that follows a POST->302 redirect
+      // (login -> /mcp/authorize). Safe methods change no state, so only enforce Origin on the rest;
+      // each state-changing handler also verifies Origin itself.
+      if (
+        !['GET', 'HEAD'].includes(req.method) &&
+        req.headers.origin &&
+        req.headers.origin !== new URL(canonical.href).origin
+      ) {
         json(res, 403, { error: 'origin not allowed' });
         return true;
       }
