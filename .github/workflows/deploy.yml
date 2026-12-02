@@ -43,19 +43,35 @@ jobs:
             app: todo-frontend
             app_var: CAPROVER_FRONTEND_APP
             token: CAPROVER_FRONTEND_TOKEN
+          # 個人用のバックエンド。トークン未設定ならスキップする
+          - service: backend
+            app: best-todo-backend-personal
+            app_var: CAPROVER_PERSONAL_BACKEND_APP
+            token: CAPROVER_PERSONAL_BACKEND_TOKEN
+            optional: true
     steps:
       - name: Image name
         id: image
         shell: bash
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.service }}:${{ needs.images.outputs.tag }}" >> "$GITHUB_OUTPUT"
       - name: Check secrets
+        id: check
         env:
           CAPROVER_URL: ${{ secrets.CAPROVER_URL }}
           APP_TOKEN: ${{ secrets[matrix.token] }}
+          OPTIONAL: ${{ matrix.optional || false }}
         run: |
           [ -n "$CAPROVER_URL" ] || { echo "::error::Secret CAPROVER_URL が未設定です"; exit 1; }
-          [ -n "$APP_TOKEN" ] || { echo "::error::Secret ${{ matrix.token }} が未設定です"; exit 1; }
+          if [ -z "$APP_TOKEN" ]; then
+            if [ "$OPTIONAL" = "true" ]; then
+              echo "::warning::Secret ${{ matrix.token }} が未設定のため、このアプリへのデプロイをスキップします"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Secret ${{ matrix.token }} が未設定です"; exit 1
+          fi
       - uses: caprover/deploy-from-github@v2
+        if: steps.check.outputs.skip != 'true'
         with:
           server: ${{ secrets.CAPROVER_URL }}
           # environmentの値も読めるよう、matrixではなくステップで解決する（Secrets優先）

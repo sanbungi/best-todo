@@ -139,6 +139,8 @@ Backend URLはブラウザから到達可能な公開URLです。CapRover内部�
    | `CAPROVER_BACKEND_TOKEN`  | バックエンドアプリのApp Token                                    |
    | `CAPROVER_FRONTEND_TOKEN` | フロントエンドアプリのApp Token                                  |
 
+   同じイメージを2つ目のバックエンド（既定のアプリ名 `best-todo-backend-personal`）にもデプロイする場合は、`CAPROVER_PERSONAL_BACKEND_TOKEN` も登録します。未登録ならそのデプロイはスキップされます。アプリ名を変えるときは `CAPROVER_PERSONAL_BACKEND_APP` を設定します。
+
 3. アプリ名が `todo-backend` / `todo-frontend` 以外の場合は、同じ `production` 環境（またはリポジトリ）の Secrets か Variables に `CAPROVER_BACKEND_APP` / `CAPROVER_FRONTEND_APP` を設定（Secretsが優先。Secretsにするとログ上のアプリ名は `***` になります）。
 4. GHCRのパッケージが非公開の場合は、CapRoverの Cluster → Docker Registry Configuration に `ghcr.io`（read:packagesを持つPAT）を登録。
 
