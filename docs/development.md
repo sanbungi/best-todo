@@ -46,7 +46,13 @@ http://127.0.0.1:8080 を開き、ログイン画面でBackend URLに `http://12
 ├── public/                 # UI（全クライアント共通）、接続先指定・ログイン
 ├── src/
 │   ├── server.js           # バックエンドAPI、DBマイグレーション
+│   ├── todo-service.js     # リスト・項目の操作（REST / MCP 共用）
 │   ├── auth.js             # 単一ユーザー認証・セッション
+│   ├── passkeys.js         # パスキー（WebAuthn）
+│   ├── vault.js            # プライベートリストの暗号文の保存
+│   ├── mcp.js              # MCPエンドポイントとOAuth（画面の文言は mcp-text.js）
+│   ├── meal-estimate.js    # 食事写真の推定（OpenRouter）
+│   ├── messages.js         # APIメッセージ（日英）
 │   ├── seed.js             # 開発サンプル
 │   ├── frontend.js         # 静的フロントエンドサーバー
 │   └── frontend-server.js  # 静的配信処理（Web / Electron 共用）
@@ -100,8 +106,9 @@ DESKTOP_EXECUTABLE=dist/linux-unpacked/best-todo npm run test:desktop
 
 ### 設計メモ
 
-- 配布版にはビルド時点の `public/` を同梱します。画面更新の配布には再ビルド・再インストールが必要です。遠隔での画面更新や自動アップデートは実装していません。
-- コード署名は未設定なので、配布先ではSmartScreenの警告が出ることがあります。`data/`、`.env`、APIサーバーは同梱しません。認証トークンはWeb版と同じsessionStorageで、アプリ終了後は再ログインします。
+- 配布版にはビルド時点の `public/` を同梱します。画面更新もアプリの新しいバージョンとして配布します。自動アップデートの仕組みは [AGENTS.md](../AGENTS.md#自己更新の仕組みどこで何を見るか) を参照してください。
+- コード署名は未設定なので、配布先ではSmartScreenの警告が出ることがあります。`data/`、`.env`、APIサーバーは同梱しません。認証トークンはWeb版と同じくlocalStorageにも期限まで保存し、アプリを再起動してもログインが続きます。
+- ダウンロードは、画面自身が作るファイル（CSV・リカバリーキー）だけを許可します。
 - パスキーは既定のブラウザで開き、ブラウザが `http://127.0.0.1:17880/passkey-callback` に戻ってきた結果をIPCで画面に渡します（[仕組み](self-hosting.md#パスキー)）。
 - ループバックの固定ポート17880だけで画面を配信します。ポート競合時はエラーを表示して終了し、既存のサーバーは読み込みません。多重起動は既存ウィンドウを表示します。
 - Node.js連携は無効、sandbox/contextIsolationは有効。外部ページへの移動・新規ウィンドウ・権限要求は禁止しています。メニューはAltで表示できます。
@@ -117,6 +124,7 @@ cd android
 - ビルド時に `public/` を `android/app/src/main/assets/public` へコピーします。
 - アプリ内のフロントエンドOriginは `https://todo.local` です。
 - `usesCleartextTraffic=false`、WebViewもmixed content禁止です。本番バックエンドはHTTPSで指定してください。
+- WebViewは `blob:` をダウンロードできないため、CSV・リカバリーキーは `AndroidApp.saveFile` で保存先を選んで書き込みます。
 - パスキーは既定のブラウザで開き、`com.besttodo.android://passkey` のリンクでアプリに戻ります（`launchMode="singleTask"`）。
 - バージョンは `package.json` の `version` から決まります（versionCodeは `major*10000+minor*100+patch`）。
 - release APKは環境変数 `ANDROID_KEYSTORE_FILE` などでkeystoreを指定するとその鍵で署名され、未指定の場合はdebug鍵で署名されます（CIのタグビルドではkeystoreが必須です）。
@@ -124,12 +132,12 @@ cd android
 
 ## CI / リリース
 
-| Workflow                       | トリガー                                       | 内容                                                                                                                                                          |
-| ------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/ci.yml`     | PR・手動実行・他workflowから呼び出し           | `format:check`、`npm test`、Electron起動テスト（xvfb）、AndroidのJUnitテスト。PR・pushでは変更パスに応じて不要なジョブをスキップ（`format:check` は常に実行） |
-| `.github/workflows/build.yml`  | `v*` タグのpush・手動実行                      | CI通過後、Windows / Linux / Android をビルド（Linux版は起動確認付き）、GHCRへイメージ公開、タグ時は `SHA256SUMS` 付きでGitHub Release作成                     |
-| `.github/workflows/deploy.yml` | mainへのpush（docsのみの変更は除く）・手動実行 | CI通過後、GHCRへイメージ公開し、CapRoverへデプロイ（[設定](self-hosting.md#github-actionsから自動デプロイする)）                                              |
-| `.github/workflows/images.yml` | 他workflowから呼び出し                         | backend / frontend のイメージをビルドしてGHCRへpush                                                                                                           |
+| Workflow                       | トリガー                                                  | 内容                                                                                                                                                          |
+| ------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yml`     | PR・手動実行・他workflowから呼び出し                      | `format:check`、`npm test`、Electron起動テスト（xvfb）、AndroidのJUnitテスト。PR・pushでは変更パスに応じて不要なジョブをスキップ（`format:check` は常に実行） |
+| `.github/workflows/build.yml`  | `v*` タグ・main（docsのみの変更は除く）へのpush、手動実行 | CI通過後、Windows / Linux / Android をビルド（Linux版は起動確認付き）、GHCRへイメージ公開、タグ時は `SHA256SUMS` 付きでGitHub Release作成                     |
+| `.github/workflows/deploy.yml` | mainへのpush（docsのみの変更は除く）・手動実行            | CI通過後、GHCRへイメージ公開し、CapRoverへデプロイ（[設定](self-hosting.md#github-actionsから自動デプロイする)）                                              |
+| `.github/workflows/images.yml` | 他workflowから呼び出し                                    | backend / frontend のイメージをビルドしてGHCRへpush                                                                                                           |
 
 ```sh
 git tag v1.2.3 && git push origin v1.2.3
