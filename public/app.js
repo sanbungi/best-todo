@@ -1,5 +1,6 @@
 import { mealPhoto, mealTitle, mealDocument } from './meal-estimate.js';
 import { exportCsv, importCsv } from './csv.js';
+import { exportList, exportFileName, exportFormats, kindLabels } from './list-export.js';
 import { bindReordering } from './reorder.js';
 import {
   escapeHtml as esc,
@@ -112,6 +113,8 @@ function lockPrivate(redraw = true) {
   clearTimeout(privateTimer);
   if (!privateStore.unlocked) return;
   privateStore.lock();
+  // Its preview shows the decrypted text.
+  $('#export-dialog[data-private]')?.close();
   state.lists = state.lists.filter((l) => !l.private);
   const listIds = new Set(state.lists.map((l) => l.id));
   state.tasks = state.tasks.filter((t) => listIds.has(t.listId));
@@ -2511,7 +2514,15 @@ function render() {
   const typed = [...document.querySelectorAll('#app form[id^="vault-"] input')]
     .filter((input) => input.value)
     .map((input) => [input.form.id, input.name, input.value]);
+  // Help the user opened stays open too.
+  const helps = () => [...document.querySelectorAll('#app details.format-help')];
+  const opened = helps()
+    .filter((help) => help.open)
+    .map((help) => help.querySelector('summary').textContent);
   renderAll();
+  helps().forEach((help) => {
+    if (opened.includes(help.querySelector('summary').textContent)) help.open = true;
+  });
   typed.forEach(([form, name, value]) => {
     const input = document.querySelector(`#${form} [name="${name}"]`);
     if (input) input.value = value;
@@ -2583,6 +2594,73 @@ function renderAll() {
     }</nav><button class="new-list" data-new-list>＋ <span>${tr('newList')}</span></button><button class="server-tab ${isServer ? 'active' : ''}" data-view="server"><span class="nav-icon server">⚙</span><span>${tr('serverSettings')}</span></button></aside>${state.mobile || selected ? `<div class="scrim ${state.mobile ? 'for-sidebar' : 'for-detail'}" data-scrim></div>` : ''}${mainHtml}${selected ? detail(selected) : ''}<dialog id="list-dialog"><form id="list-form" class="stack-form"><h2 id="dialog-title"></h2><label for="list-name">${tr('listName')}</label><input id="list-name" class="control" name="name" maxlength="100" required autocomplete="off"><div class="field-actions"><button type="button" class="btn" data-cancel>${tr('cancel')}</button><button class="save" type="submit">${tr('save')}</button></div></form></dialog>`;
   if ($('#sort')) $('#sort').value = state.sort;
   bind();
+}
+// Hands one list to another app: choose a format and kinds, then copy it or save a file.
+function exportDialog(list) {
+  const { active, done } = visibleTasks(state.tasks, { view: list.id, sort: state.sort });
+  const items = [...active, ...done];
+  const count = (kind) => items.filter((item) => (item.kind || 'task') === kind).length;
+  const d = document.createElement('dialog');
+  d.id = 'export-dialog';
+  if (list.private) d.dataset.private = '';
+  const option = (type, name, value, label, attributes = '') =>
+    `<label class="check-option"><input type="${type}" name="${name}" value="${value}" ${attributes}> ${label}</label>`;
+  d.innerHTML = `<form class="stack-form"><h2>${esc(tr('exportListTitle', { name: list.name }))}</h2>${list.private ? `<p class="field-hint">${tr('exportPrivateHint')}</p>` : ''}<fieldset><legend>${tr('exportFormat')}</legend>${option('radio', 'format', 'txt', tr('exportTxt'), 'checked')}${option('radio', 'format', 'csv', 'CSV')}${option('radio', 'format', 'tsv', 'TSV')}</fieldset><fieldset><legend>${tr('exportKinds')}</legend>${Object.entries(
+    kindLabels,
+  )
+    .map(([kind, label]) =>
+      option(
+        'checkbox',
+        'kind',
+        kind,
+        `${tr(label)} <small>${count(kind)}</small>`,
+        count(kind) ? 'checked' : 'disabled',
+      ),
+    )
+    .join(
+      '',
+    )}</fieldset>${option('checkbox', 'withKind', '1', tr('exportWithKind'))}<label>${tr('exportPreview')}<textarea class="control" data-export-text readonly wrap="off" rows="6" placeholder="${tr('exportNothing')}"></textarea></label><p class="field-hint" data-export-hint></p><div class="field-actions"><button type="button" class="btn" data-export-cancel>${tr('cancel')}</button><button type="button" class="btn" data-export-copy>${tr('exportCopy')}</button><button type="submit" class="save">${tr('exportSave')}</button></div></form>`;
+  document.body.append(d);
+  const form = d.querySelector('form');
+  const preview = d.querySelector('[data-export-text]');
+  const copy = d.querySelector('[data-export-copy]');
+  let text = '';
+  const update = () => {
+    const format = form.elements.format.value;
+    text = exportList(items, {
+      format,
+      kinds: new FormData(form).getAll('kind'),
+      withKind: form.elements.withKind.checked,
+    });
+    preview.value = text;
+    d.querySelector('[data-export-hint]').textContent = tr(
+      { txt: 'exportTxtHint', csv: 'exportCsvHint', tsv: 'exportTsvHint' }[format],
+    );
+    copy.disabled = form.querySelector('.save').disabled = !text;
+  };
+  form.onchange = update;
+  update();
+  copy.onclick = () => {
+    // The desktop app refuses the clipboard API, but not copying a selection.
+    preview.select();
+    const copied = document.execCommand('copy');
+    if (copied) d.close();
+    toast(tr(copied ? 'exportCopied' : 'exportCopyFailed'));
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const format = form.elements.format.value;
+    // Excel needs the mark to read CSV as UTF-8.
+    downloadText(
+      exportFileName(list.name, format),
+      (format === 'csv' ? '\uFEFF' : '') + text,
+      exportFormats[format].type,
+    );
+    d.close();
+  };
+  d.querySelector('[data-export-cancel]').onclick = () => d.close();
+  d.onclose = () => d.remove();
+  d.showModal();
 }
 function listDialog(list = null, appearance = false, secret = false) {
   const d = $('#list-dialog');
@@ -2682,7 +2760,7 @@ function openListMenu(event, id) {
   const menu = document.createElement('div');
   menu.className = 'menu list-context-menu';
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = `<button role="menuitem" data-action="pin">${list.pinned ? tr('unpin') : tr('pin')}</button><button role="menuitem" data-action="appearance">${tr('setIconAndColor')}</button><button role="menuitem" data-action="rename">${tr('rename')}</button>${!list.private && serverSupports('meal-list') ? `<button role="menuitem" data-action="meal">${tr(list.meal ? 'unmakeMealList' : 'makeMealList')}</button>` : ''}<button role="menuitem" class="danger" data-action="delete">${tr('delete')}</button>`;
+  menu.innerHTML = `<button role="menuitem" data-action="pin">${list.pinned ? tr('unpin') : tr('pin')}</button><button role="menuitem" data-action="appearance">${tr('setIconAndColor')}</button><button role="menuitem" data-action="rename">${tr('rename')}</button>${!list.private && serverSupports('meal-list') ? `<button role="menuitem" data-action="meal">${tr(list.meal ? 'unmakeMealList' : 'makeMealList')}</button>` : ''}<button role="menuitem" data-action="export">${tr('exportList')}</button><button role="menuitem" class="danger" data-action="delete">${tr('delete')}</button>`;
   document.body.append(menu);
   const rect = trigger.getBoundingClientRect();
   menu.style.left =
@@ -2729,6 +2807,7 @@ function openListMenu(event, id) {
         await api('/lists/' + id, 'PATCH', { pinned: !list.pinned });
         await refresh();
       });
+    if (action === 'export') exportDialog(list);
     if (action === 'meal')
       run(async () => {
         await api('/lists/' + id, 'PATCH', { meal: !list.meal });

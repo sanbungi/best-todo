@@ -28,6 +28,7 @@ Manage to-do tasks, memos, tables and documents in a single list.
 - **Passkey sign-in** — use your fingerprint, face or phone; saved servers switch in one tap
 - **Lightweight self-hosting** — Node.js + SQLite, Docker ready
 - **CSV import / export** — your data is always portable
+- **List export** — copy or save any list as text, CSV or TSV
 
 <img src="docs/assets/screenshot.png" alt="Best ToDo screenshot" width="860">
 

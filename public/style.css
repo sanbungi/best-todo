@@ -3250,3 +3250,50 @@ nav .new-list {
   font-size: 14px;
   font-weight: 650;
 }
+
+#export-dialog {
+  width: min(480px, calc(100vw - 32px));
+}
+#export-dialog h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#export-dialog .field-hint {
+  margin: 0;
+}
+#export-dialog fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#export-dialog legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 12px;
+  color: #c8c8c8;
+}
+#export-dialog .check-option {
+  display: flex;
+  gap: 8px;
+  font-size: 14px;
+}
+#export-dialog .check-option input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+#export-dialog .check-option:has(:disabled) {
+  opacity: 0.5;
+}
+#export-dialog textarea {
+  min-height: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre;
+}
+#export-dialog button {
+  font-size: 13px;
+}

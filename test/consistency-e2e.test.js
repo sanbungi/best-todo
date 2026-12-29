@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,6 +153,18 @@ test(
 
       // Only private lists are offered as destinations.
       assert.deepEqual(await page.locator('#move option').allTextContents(), ['秘密の計画']);
+
+      // The export preview shows decrypted text, so it closes with the lock.
+      await page.locator('[data-close]').click();
+      await page
+        .locator('.nav[data-list-id]', { hasText: '秘密の計画' })
+        .first()
+        .click({ button: 'right' });
+      await page.getByRole('menuitem', { name: '書き出し' }).click();
+      await page.locator('#export-dialog[data-private]').waitFor();
+      await page.clock.fastForward('05:01');
+      await page.locator('.private-caption').waitFor({ state: 'detached' });
+      await page.locator('#export-dialog').waitFor({ state: 'detached' });
       assert.deepEqual(
         sent.filter((r) => r.includes('TOP-SECRET')),
         [],
@@ -296,6 +308,72 @@ test(
       await page.waitForTimeout(300);
       await page.locator('.nav').getByText('秘密の計画').click();
       await page.getByRole('heading', { name: '秘密の計画', exact: true }).waitFor();
+    });
+  },
+);
+
+test(
+  'browser: a list is exported from its menu as text, CSV or TSV',
+  { timeout: 60000 },
+  async () => {
+    await withApp(async ({ page, call }) => {
+      const [list] = await call('/lists');
+      const add = (item) => call('/tasks', 'POST', { listId: list.id, ...item });
+      await add({ kind: 'task', title: '牛乳' });
+      await add({ kind: 'memo', note: '合言葉' });
+      await page.reload();
+      await page.locator('.task-list').getByText('牛乳').waitFor();
+      const open = async () => {
+        await page.locator('.sidebar [data-list-options]').first().click();
+        await page.getByRole('menuitem', { name: '書き出し' }).click();
+      };
+      const text = page.locator('[data-export-text]');
+      await open();
+      assert.equal(await text.inputValue(), '合言葉\n牛乳');
+      assert.equal(await page.getByRole('checkbox', { name: 'ドキュメント' }).isDisabled(), true);
+      await page.getByRole('checkbox', { name: 'メモ 1', exact: true }).uncheck();
+      assert.equal(await text.inputValue(), '牛乳');
+      await page.getByRole('radio', { name: 'TSV' }).check();
+      await page.getByRole('checkbox', { name: /^種類/ }).check();
+      assert.equal(await text.inputValue(), '種類\t内容\nタスク\t牛乳');
+      await page.getByRole('button', { name: 'コピー' }).click();
+      await page.locator('#toast').getByText('コピーしました').waitFor();
+      await page.locator('#export-dialog').waitFor({ state: 'detached' });
+
+      await open();
+      await page.getByRole('radio', { name: 'CSV' }).check();
+      const download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'ファイルに保存' }).click();
+      const file = await download;
+      assert.equal(file.suggestedFilename(), 'マイタスク.csv');
+      assert.equal(await readFile(await file.path(), 'utf8'), '\uFEFF内容\r\n合言葉\r\n牛乳');
+    });
+  },
+);
+
+test(
+  'browser: help opened in the settings stays open while the rest of the page loads',
+  { timeout: 60000 },
+  async () => {
+    await withApp(async ({ page }) => {
+      await createPrivateList(page);
+      await page.locator('.private-caption [data-lock-private]').click();
+      await page.reload();
+      await page.locator('.sidebar').waitFor();
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      await page.route('**/api/auth/passkeys', async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.locator('[data-view="server"]').click();
+      await page.getByText('パスワードを忘れたとき').click();
+      await page.getByLabel('リカバリーキー').waitFor();
+      const answered = page.waitForResponse('**/api/auth/passkeys');
+      release();
+      await answered;
+      await page.getByText('まだパスキーは登録されていません').waitFor();
+      assert.equal(await page.getByLabel('リカバリーキー').isVisible(), true);
     });
   },
 );
