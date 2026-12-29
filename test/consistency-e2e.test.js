@@ -94,6 +94,17 @@ async function withApp(run, { locale = 'ja-JP', env = {} } = {}) {
   }
 }
 
+// A round is skipped while a save is under way. The fake clock can run through several rounds
+// during one real save, so keep it going as real time would.
+async function syncUntilVisible(page, text) {
+  const item = page.locator('.task-list').getByText(text);
+  for (let i = 0; i < 20 && !(await item.isVisible()); i++) {
+    await page.clock.runFor(31000);
+    await page.waitForTimeout(200);
+  }
+  await item.waitFor();
+}
+
 const password = 'private-pass-1';
 async function createPrivateList(page) {
   await page.locator('[data-view="server"]').click();
@@ -193,8 +204,7 @@ test(
     await withApp(async ({ page, call }) => {
       const [list] = await call('/lists');
       const task = await call('/tasks', 'POST', { title: '別の端末から', listId: list.id });
-      await page.clock.runFor(61000);
-      await page.locator('.task-list').getByText('別の端末から').waitFor();
+      await syncUntilVisible(page, '別の端末から');
 
       await page.locator('.task-list').getByText('別の端末から').click();
       await page.locator('#note').fill('入力中のメモ');
@@ -202,8 +212,7 @@ test(
       await page.clock.runFor(31000);
       assert.equal(await page.locator('#note').inputValue(), '入力中のメモ');
       await page.locator('[data-close]').click();
-      await page.clock.runFor(61000);
-      await page.locator('.task-list').getByText('別の端末で改名').waitFor();
+      await syncUntilVisible(page, '別の端末で改名');
       const saved = (await call('/tasks')).find((t) => t.id === task.id);
       assert.equal(saved.note, '入力中のメモ');
       assert.equal(saved.title, '別の端末で改名');
@@ -263,8 +272,7 @@ test(
       await page.keyboard.type('最後の一文');
       await call('/tasks/' + doc.id, 'PATCH', { title: '別の端末で改名' });
       await page.locator('[data-doc-back]').click();
-      await page.clock.runFor(61000);
-      await page.locator('.task-list').getByText('別の端末で改名').waitFor();
+      await syncUntilVisible(page, '別の端末で改名');
       const [saved] = await call('/tasks?include=doc');
       assert.equal(saved.note, '最後の一文');
       assert.equal(saved.title, '別の端末で改名');
