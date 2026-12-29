@@ -285,7 +285,10 @@ if (!app.requestSingleInstanceLock()) {
         callback(false),
       );
       session.defaultSession.setPermissionCheckHandler(() => false);
-      session.defaultSession.on('will-download', (event) => event.preventDefault());
+      // Files the page itself makes (CSV export, recovery key) may be saved; nothing else may.
+      session.defaultSession.on('will-download', (event, item) => {
+        if (!item.getURL().startsWith(`blob:${origin}/`)) event.preventDefault();
+      });
       Menu.setApplicationMenu(
         Menu.buildFromTemplate([
           { label: text.file, submenu: [{ role: 'quit', label: text.quit }] },

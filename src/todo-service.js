@@ -39,11 +39,16 @@ export function createTodoService({
       if (typeof b.pinned !== 'boolean') fail(400, 'invalidPinned');
       next.pinned = Number(b.pinned);
     }
-    db.prepare('UPDATE lists SET name=?,icon=?,color=?,pinned=? WHERE id=?').run(
+    if ('meal' in b) {
+      if (typeof b.meal !== 'boolean') fail(400, 'invalidMeal');
+      next.meal = Number(b.meal);
+    }
+    db.prepare('UPDATE lists SET name=?,icon=?,color=?,pinned=?,meal=? WHERE id=?').run(
       next.name,
       next.icon,
       next.color,
       next.pinned,
+      next.meal,
       id,
     );
     return next;

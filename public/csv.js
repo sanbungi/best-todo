@@ -11,7 +11,10 @@ export const columns = [
   'dueDate',
   'cells',
   'steps',
+  // Added later: files without it can still be imported.
+  'listMeal',
 ];
+const legacyColumns = columns.slice(0, -1);
 
 export function exportCsv(lists, tasks) {
   const quote = (value) => {
@@ -28,9 +31,11 @@ export function exportCsv(lists, tasks) {
         columns.map((key) =>
           key === 'list'
             ? lists.find((list) => list.id === task.listId)?.name
-            : ['cells', 'steps'].includes(key)
-              ? JSON.stringify(task[key] || [])
-              : task[key],
+            : key === 'listMeal'
+              ? !!lists.find((list) => list.id === task.listId)?.meal
+              : ['cells', 'steps'].includes(key)
+                ? JSON.stringify(task[key] || [])
+                : task[key],
         ),
       ),
     ]
@@ -81,16 +86,18 @@ export function importCsv(text) {
     rows.push(row);
   }
   const header = rows.shift() || [];
-  if (header.join(',') !== columns.join(',')) throw Error(t('csvBadHeader'));
+  const names = [columns, legacyColumns].find((known) => known.join(',') === header.join(','));
+  if (!names) throw Error(t('csvBadHeader'));
   return rows
     .filter((r) => r.some(Boolean))
     .map((r, index) => {
       try {
-        if (r.length !== columns.length) throw Error(t('csvColumnCount'));
+        if (r.length !== names.length) throw Error(t('csvColumnCount'));
         const item = Object.fromEntries(
-          columns.map((key, i) => [key, r[i].replace(/^'(?=[=+\-@\t\r\n'])/, '')]),
+          names.map((key, i) => [key, r[i].replace(/^'(?=[=+\-@\t\r\n'])/, '')]),
         );
-        for (const key of ['completed', 'important']) {
+        for (const key of ['completed', 'important', 'listMeal']) {
+          if (!names.includes(key)) continue;
           if (!['true', 'false', ''].includes(item[key])) throw Error(t('csvBoolean', { key }));
           item[key] = item[key] === 'true';
         }

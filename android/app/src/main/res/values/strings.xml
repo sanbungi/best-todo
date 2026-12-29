@@ -9,4 +9,6 @@
     <string name="open_download_page">Open download page</string>
     <string name="release_notes">Release notes</string>
     <string name="later">Later</string>
+    <string name="file_saved">File saved</string>
+    <string name="file_save_failed">The file could not be saved</string>
 </resources>

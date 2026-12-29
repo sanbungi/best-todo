@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +55,38 @@ test(
         contextIsolation: true,
         nodeIntegration: false,
       });
+      // Files made by the page (CSV, recovery key) are saved; other downloads are refused.
+      const saved = path.join(userData, 'saved.txt');
+      await desktop.evaluate(({ session }, file) => {
+        globalThis.downloads = [];
+        session.defaultSession.on('will-download', (event, item) => {
+          const entry = { prevented: event.defaultPrevented };
+          globalThis.downloads.push(entry);
+          if (event.defaultPrevented) return;
+          item.setSavePath(file);
+          item.once('done', (_event, state) => (entry.state = state));
+        });
+      }, saved);
+      const download = (data) =>
+        page.evaluate((data) => {
+          const link = document.createElement('a');
+          link.href = data ?? URL.createObjectURL(new Blob(['hello']));
+          link.download = 'file.txt';
+          link.click();
+        }, data);
+      const outcome = async (index) => {
+        for (let i = 0; i < 50; i++) {
+          const entry = (await desktop.evaluate(() => globalThis.downloads))[index];
+          if (entry?.prevented || entry?.state) return entry;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw Error('download did not finish');
+      };
+      await download();
+      assert.deepEqual(await outcome(0), { prevented: false, state: 'completed' });
+      assert.equal(await readFile(saved, 'utf8'), 'hello');
+      await download('data:text/plain,other');
+      assert.deepEqual(await outcome(1), { prevented: true });
       await page.reload();
       await page.getByLabel('Backend URL').waitFor();
       await desktop.close();

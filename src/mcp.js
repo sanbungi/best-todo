@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { entryKind, entryCells, noteLimit, completable } from './entry-validation.js';
 import { clientKey, rateLimiter } from './rate-limit.js';
+import { pageText } from './mcp-text.js';
 
 const scopeSet = new Set(['read', 'create', 'update']);
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -488,6 +489,7 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
   }
 
   async function authorizeRoute(req, res, url) {
+    const text = pageText(req);
     let posted;
     if (req.method === 'POST') {
       try {
@@ -586,7 +588,8 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
         res,
         200,
         page(
-          `<h1>Best ToDoへのログイン</h1><p>続けるには既存のアカウントでログインしてください。</p><form data-browser-login data-return-to="${esc(returnTo)}" method="post" action="/mcp/login"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="sid" value="${esc(sidNew)}">${allFields}<label>ユーザー名<input name="username" autocomplete="username" required></label><label>パスワード<input type="password" name="password" autocomplete="current-password" required></label><button>ログインして権限を確認</button></form><button type="button" id="passkey-login">パスキーでログイン</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          `<h1>${text.loginTitle}</h1><p>${text.loginLead}</p><form data-browser-login data-return-to="${esc(returnTo)}" method="post" action="/mcp/login"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="sid" value="${esc(sidNew)}">${allFields}<label>${text.username}<input name="username" autocomplete="username" required></label><label>${text.password}<input type="password" name="password" autocomplete="current-password" required></label><button>${text.loginAndReview}</button></form><button type="button" id="passkey-login">${text.passkeyLogin}</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          text,
         ),
       );
     }
@@ -596,11 +599,12 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
         res,
         200,
         page(
-          `<h1>Best ToDoへのログイン</h1><p>続けるには既存のアカウントでログインしてください。</p><form data-browser-login data-return-to="${esc(returnTo)}" method="post" action="/mcp/login"><input type="hidden" name="csrf" value="${esc(browser.csrf)}"><input type="hidden" name="sid" value="${esc(sid)}">${allFields}<label>ユーザー名<input name="username" autocomplete="username" required></label><label>パスワード<input type="password" name="password" autocomplete="current-password" required></label><button>ログインして権限を確認</button></form><button type="button" id="passkey-login">パスキーでログイン</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          `<h1>${text.loginTitle}</h1><p>${text.loginLead}</p><form data-browser-login data-return-to="${esc(returnTo)}" method="post" action="/mcp/login"><input type="hidden" name="csrf" value="${esc(browser.csrf)}"><input type="hidden" name="sid" value="${esc(sid)}">${allFields}<label>${text.username}<input name="username" autocomplete="username" required></label><label>${text.password}<input type="password" name="password" autocomplete="current-password" required></label><button>${text.loginAndReview}</button></form><button type="button" id="passkey-login">${text.passkeyLogin}</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          text,
         ),
       );
     }
-    return html(res, 200, consentPage(client.client_name, requested, fields, browser.csrf), [
+    return html(res, 200, consentPage(client.client_name, requested, fields, browser.csrf, text), [
       formActionSource(redirect),
     ]);
   }
@@ -609,23 +613,26 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
     const u = new URL(uri);
     return ['http:', 'https:'].includes(u.protocol) ? u.origin : u.protocol;
   }
-  function page(content) {
+  function page(content, text) {
     const nonce = randomToken();
-    return `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Best ToDo MCP</title><style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#172033}label{display:block;margin:1rem 0}input:not([type=hidden]){display:block;width:100%;box-sizing:border-box;padding:.7rem;margin-top:.3rem}button{padding:.7rem 1rem}li{margin:.5rem 0}</style><main>${content.replace('{{NONCE}}', nonce).replace('{{PASSKEY_SCRIPT}}', passkeyScript)}</main></html>`;
+    return `<!doctype html><html lang="${text.lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Best ToDo MCP</title><style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#172033}label{display:block;margin:1rem 0}input:not([type=hidden]){display:block;width:100%;box-sizing:border-box;padding:.7rem;margin-top:.3rem}button{padding:.7rem 1rem}li{margin:.5rem 0}</style><main>${content.replace('{{NONCE}}', nonce).replace('{{PASSKEY_SCRIPT}}', () => passkeyScript(text))}</main></html>`;
   }
-  const passkeyScript = `const $=s=>document.querySelector(s), encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');const decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));$('#passkey-login').onclick=async()=>{const status=$('#passkey-status');try{if(!window.isSecureContext||!navigator.credentials)throw Error('この接続先ではパスキーを利用できません');const form=$('form[data-browser-login]'),csrf=form.querySelector('[name=csrf]').value;const options=await fetch('/mcp/passkey/options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf})}).then(r=>{if(!r.ok)throw Error('パスキーを開始できません');return r.json()});const verifier=encode(crypto.getRandomValues(new Uint8Array(32)));const challenge=encode(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));const credential=await navigator.credentials.get({publicKey:{...options.publicKey,challenge:decode(options.publicKey.challenge)}});const data={id:credential.id,clientDataJSON:encode(credential.response.clientDataJSON),authenticatorData:encode(credential.response.authenticatorData),signature:encode(credential.response.signature)};const result=await fetch('/mcp/passkey/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf,codeChallenge:challenge,credential:data})}).then(r=>{if(!r.ok)throw Error('パスキーを確認できませんでした');return r.json()});const session=await fetch('/mcp/passkey/exchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf,code:result.code,verifier})}).then(r=>{if(!r.ok)throw Error('ログインを完了できません');return r.json()});form.querySelector('[name=sid]').value=session.sid;form.querySelector('[name=csrf]').value=session.csrf;location.href=form.dataset.returnTo;}catch(e){status.textContent=e.message||'パスキーを確認できませんでした';}};`;
+  const passkeyScript = (text) =>
+    `const text=${JSON.stringify(text.passkeyErrors)};const $=s=>document.querySelector(s), encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');const decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));$('#passkey-login').onclick=async()=>{const status=$('#passkey-status');try{if(!window.isSecureContext||!navigator.credentials)throw Error(text.unavailable);const form=$('form[data-browser-login]'),csrf=form.querySelector('[name=csrf]').value;const options=await fetch('/mcp/passkey/options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf})}).then(r=>{if(!r.ok)throw Error(text.start);return r.json()});const verifier=encode(crypto.getRandomValues(new Uint8Array(32)));const challenge=encode(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));const credential=await navigator.credentials.get({publicKey:{...options.publicKey,challenge:decode(options.publicKey.challenge)}});const data={id:credential.id,clientDataJSON:encode(credential.response.clientDataJSON),authenticatorData:encode(credential.response.authenticatorData),signature:encode(credential.response.signature)};const result=await fetch('/mcp/passkey/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf,codeChallenge:challenge,credential:data})}).then(r=>{if(!r.ok)throw Error(text.verify);return r.json()});const session=await fetch('/mcp/passkey/exchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf,code:result.code,verifier})}).then(r=>{if(!r.ok)throw Error(text.finish);return r.json()});form.querySelector('[name=sid]').value=session.sid;form.querySelector('[name=csrf]').value=session.csrf;location.href=form.dataset.returnTo;}catch(e){status.textContent=e.message||text.verify;}};`;
   const requestedScopes = (p) =>
     p
       .getAll('scope')
       .flatMap((s) => String(s).split(/\s+/))
       .filter(Boolean);
-  function consentPage(client, scopes, fields, csrf) {
+  function consentPage(client, scopes, fields, csrf, text) {
     return page(
-      `<h1>アクセスを許可しますか？</h1><p><strong>${esc(client)}</strong> がBest ToDoに次の権限を求めています。必要な権限を選択してください。</p><form method="post" action="/mcp/authorize">${fields}<input type="hidden" name="csrf" value="${esc(csrf)}">${scopes.map((s) => `<input type="hidden" name="requested_scope" value="${esc(s)}">`).join('')}<fieldset><legend>許可する範囲</legend>${scopes.map((s) => `<label><input type="checkbox" name="scope" value="${esc(s)}" checked> ${s === 'read' ? 'リストと項目の閲覧' : s === 'create' ? 'リストと項目の作成' : '項目の編集・完了状態・並べ替え'}</label>`).join('')}</fieldset><button name="decision" value="approve">許可する</button><button name="decision" value="deny">拒否</button></form><p><a href="/mcp/connections">接続済みアプリの管理</a></p>`,
+      `<h1>${text.consentTitle}</h1><p>${text.consentLead.replace('{client}', () => `<strong>${esc(client)}</strong>`)}</p><form method="post" action="/mcp/authorize">${fields}<input type="hidden" name="csrf" value="${esc(csrf)}">${scopes.map((s) => `<input type="hidden" name="requested_scope" value="${esc(s)}">`).join('')}<fieldset><legend>${text.consentScopes}</legend>${scopes.map((s) => `<label><input type="checkbox" name="scope" value="${esc(s)}" checked> ${s === 'read' ? text.scopeRead : s === 'create' ? text.scopeCreate : text.scopeUpdate}</label>`).join('')}</fieldset><button name="decision" value="approve">${text.approve}</button><button name="decision" value="deny">${text.deny}</button></form><p><a href="/mcp/connections">${text.manageConnections}</a></p>`,
+      text,
     );
   }
 
   async function loginRoute(req, res) {
+    const text = pageText(req);
     if (req.method !== 'POST' || req.headers.origin !== new URL(canonical.href).origin)
       return oauthError(res, 403, 'access_denied');
     let f;
@@ -668,7 +675,8 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
         res,
         401,
         page(
-          `<h1>ログインできませんでした</h1><p role="alert">ユーザー名またはパスワードを確認して、もう一度お試しください。</p><form data-browser-login data-return-to="${esc(destination)}" method="post" action="${action}"><input type="hidden" name="csrf" value="${esc(row.csrf)}"><input type="hidden" name="sid" value="${esc(sid)}">${formFields}<label>ユーザー名<input name="username" autocomplete="username" value="${esc(f.get('username') || '')}" required></label><label>パスワード<input type="password" name="password" autocomplete="current-password" required></label><button>もう一度ログイン</button></form><button type="button" id="passkey-login">パスキーでログイン</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          `<h1>${text.loginFailed}</h1><p role="alert">${text.loginFailedLead}</p><form data-browser-login data-return-to="${esc(destination)}" method="post" action="${action}"><input type="hidden" name="csrf" value="${esc(row.csrf)}"><input type="hidden" name="sid" value="${esc(sid)}">${formFields}<label>${text.username}<input name="username" autocomplete="username" value="${esc(f.get('username') || '')}" required></label><label>${text.password}<input type="password" name="password" autocomplete="current-password" required></label><button>${text.loginAgain}</button></form><button type="button" id="passkey-login">${text.passkeyLogin}</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          text,
         ),
       );
     }
@@ -864,6 +872,7 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
     res.end();
   }
   async function connectionsRoute(req, res, path) {
+    const text = pageText(req);
     const sid = cookie(req, 'mcp_sid');
     const browser =
       sid &&
@@ -886,12 +895,17 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
         res,
         200,
         page(
-          `<h1>接続管理にログイン</h1><form data-browser-login data-return-to="/mcp/connections" method="post" action="/mcp/connections/login"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="sid" value="${esc(sidNew)}"><label>ユーザー名<input name="username" autocomplete="username" required></label><label>パスワード<input type="password" name="password" autocomplete="current-password" required></label><button>ログイン</button></form><button type="button" id="passkey-login">パスキーでログイン</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          `<h1>${text.connectionsLogin}</h1><form data-browser-login data-return-to="/mcp/connections" method="post" action="/mcp/connections/login"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="sid" value="${esc(sidNew)}"><label>${text.username}<input name="username" autocomplete="username" required></label><label>${text.password}<input type="password" name="password" autocomplete="current-password" required></label><button>${text.login}</button></form><button type="button" id="passkey-login">${text.passkeyLogin}</button><p id="passkey-status" role="status"></p><script nonce="{{NONCE}}">{{PASSKEY_SCRIPT}}</script>`,
+          text,
         ),
       );
     }
     if (!browser)
-      return html(res, 401, page('<h1>接続を管理できません</h1><p>ログインし直してください。</p>'));
+      return html(
+        res,
+        401,
+        page(`<h1>${text.connectionsDenied}</h1><p>${text.loginRequired}</p>`, text),
+      );
     if (req.method === 'POST') {
       if (req.headers.origin !== new URL(canonical.href).origin)
         return oauthError(res, 403, 'access_denied');
@@ -918,16 +932,14 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
       ? rows
           .map((g) => {
             const c = clientById(g.clientId);
-            return `<li><strong>${esc(c?.client_name || '未登録のクライアント')}</strong><p>権限: ${esc(g.scope)}</p><form method="post" action="/mcp/connections/revoke"><input type="hidden" name="csrf" value="${esc(browser.csrf)}"><input type="hidden" name="grant_id" value="${esc(g.id)}"><button>接続を取り消す</button></form></li>`;
+            return `<li><strong>${esc(c?.client_name || text.unknownClient)}</strong><p>${text.scopes}: ${esc(g.scope)}</p><form method="post" action="/mcp/connections/revoke"><input type="hidden" name="csrf" value="${esc(browser.csrf)}"><input type="hidden" name="grant_id" value="${esc(g.id)}"><button>${text.revoke}</button></form></li>`;
           })
           .join('')
-      : '<li>有効な接続はありません。</li>';
+      : `<li>${text.noConnections}</li>`;
     return html(
       res,
       200,
-      page(
-        `<h1>接続済みアプリ</h1><p>取り消すと、このアプリが発行済みトークンでBest ToDoにアクセスできなくなります。</p><ul>${content}</ul>`,
-      ),
+      page(`<h1>${text.connections}</h1><p>${text.connectionsLead}</p><ul>${content}</ul>`, text),
     );
   }
 
@@ -1014,7 +1026,7 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
     register('list_lists', 'List all task lists.', {}, 'read', readOnly, () =>
       db
         .prepare(
-          'SELECT id,name,pinned,listDate,icon,color,(SELECT COUNT(*) FROM tasks WHERE listId=lists.id) AS entry_count FROM lists ORDER BY rowid',
+          'SELECT id,name,pinned,listDate,icon,color,meal,(SELECT COUNT(*) FROM tasks WHERE listId=lists.id) AS entry_count FROM lists ORDER BY rowid',
         )
         .all(),
     );
@@ -1029,7 +1041,7 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
         return {
           ...db
             .prepare(
-              'SELECT id,name,pinned,listDate,icon,color,(SELECT COUNT(*) FROM tasks WHERE listId=lists.id) AS entry_count FROM lists WHERE id=?',
+              'SELECT id,name,pinned,listDate,icon,color,meal,(SELECT COUNT(*) FROM tasks WHERE listId=lists.id) AS entry_count FROM lists WHERE id=?',
             )
             .get(list_id),
         };
@@ -1038,11 +1050,14 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
     register(
       'create_list',
       'Create a task list.',
-      { name: z.string().min(1).max(100) },
+      {
+        name: z.string().min(1).max(100),
+        meal: z.boolean().optional().describe('Make it a meal list, for recording meals.'),
+      },
       'create',
       createHint,
-      ({ name }) => {
-        const item = todoService.createList({ name });
+      ({ name, meal }) => {
+        const item = todoService.createList({ name, meal });
         return { list_id: item.id, created: true };
       },
     );
@@ -1058,6 +1073,7 @@ CREATE TABLE IF NOT EXISTS mcp_browser_sessions (sidHash TEXT PRIMARY KEY, usern
           .regex(/^#[0-9a-f]{6}$/i)
           .optional(),
         pinned: z.boolean().optional(),
+        meal: z.boolean().optional(),
       },
       'update',
       updateHint,

@@ -29,12 +29,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.File;
 import java.io.InputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -57,9 +59,12 @@ public class MainActivity extends Activity {
 
     private static final int FILE_CHOOSER_REQUEST = 1;
     private static final int VOICE_REQUEST = 2;
+    private static final int SAVE_FILE_REQUEST = 3;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileChooserCallback;
+    // 保存先を選ぶ間だけ持つファイルの中身（CSV やリカバリーキー）
+    private String pendingFileText;
     // ブラウザでのパスキー操作中にアプリが終了していた場合、起動後に画面が取りに来るまで持っておく
     private volatile String pendingPasskeyResult;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
@@ -460,6 +465,25 @@ public class MainActivity extends Activity {
             }));
         }
 
+        /** WebView は blob: をダウンロードできないため、画面が作ったファイルの保存先を選んでもらう。 */
+        @JavascriptInterface
+        public void saveFile(String name, String type, String text) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                pendingFileText = text;
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(type)
+                        .putExtra(Intent.EXTRA_TITLE, name);
+                try {
+                    startActivityForResult(intent, SAVE_FILE_REQUEST);
+                } catch (ActivityNotFoundException e) {
+                    pendingFileText = null;
+                    Toast.makeText(MainActivity.this, R.string.file_save_failed, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
         /** OS に音声認識ダイアログ（ACTION_RECOGNIZE_SPEECH）を受けられる機能があるか。 */
         @JavascriptInterface
         public boolean voiceAvailable() {
@@ -483,6 +507,24 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    /** 選ばれた保存先に書き込む。書けなければ、空のファイルを成功に見せないよう知らせる。 */
+    private void writePendingFile(Uri uri) {
+        String text = pendingFileText;
+        pendingFileText = null;
+        boolean saved = false;
+        if (text != null) {
+            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out != null) {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    saved = true;
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // 保存先のアプリによって失敗の仕方が違うので、まとめて失敗として扱う
+            }
+        }
+        Toast.makeText(this, saved ? R.string.file_saved : R.string.file_save_failed, Toast.LENGTH_LONG).show();
     }
 
     private boolean isDebuggable() {
@@ -511,6 +553,11 @@ public class MainActivity extends Activity {
             if (fileChooserCallback == null) return;
             fileChooserCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             fileChooserCallback = null;
+            return;
+        }
+        if (requestCode == SAVE_FILE_REQUEST) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) writePendingFile(data.getData());
+            else pendingFileText = null;
             return;
         }
         if (requestCode == VOICE_REQUEST) {

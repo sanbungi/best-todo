@@ -372,6 +372,13 @@ test('authenticated MCP tools share REST data and refresh replay revokes the gra
   });
   assert.equal(connections.status, 200);
   assert.match(await connections.text(), /接続管理にログイン/);
+  const english = await fetch(`${origin}/mcp/connections`, {
+    headers: { 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  const englishPage = await english.text();
+  assert.match(englishPage, /<html lang="en">/);
+  assert.match(englishPage, /Sign in to manage connections/);
+  assert.doesNotMatch(englishPage, /[ぁ-んァ-ヶ]/);
   const { tokens: secondGrant, cookie: manageCookie } = await loginAndApprove(origin, 'read');
   const manage = await fetch(`${origin}/mcp/connections`, { headers: { Cookie: manageCookie } });
   assert.equal(manage.status, 200);

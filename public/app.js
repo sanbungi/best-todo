@@ -73,6 +73,8 @@ const state = {
   appInfo: null,
   checkingUpdates: false,
   updateStatus: null,
+  // The server's change marker when the lists were last loaded; see sync().
+  revision: null,
   // This client's build ({version, commit}, or null when unknown); undefined while loading.
   clientBuild: undefined,
   checkedServerInfo: false,
@@ -84,10 +86,25 @@ let privateTimer = null;
 function touchPrivate() {
   if (!privateStore.unlocked) return;
   clearTimeout(privateTimer);
-  privateTimer = setTimeout(() => {
+  const timer = setTimeout(async () => {
+    await flushPrivate();
+    // Input during the save starts a new timer.
+    if (privateTimer !== timer) return;
     lockPrivate();
     toast(tr('privateAutoLocked'));
   }, privateIdleMinutes * 60000);
+  privateTimer = timer;
+}
+// Saves what is still being edited before the key goes away. Locking never waits long for it.
+function flushPrivate() {
+  const pending = [];
+  if (privateStore.ownsTask(state.draft?.id)) {
+    flushDraft();
+    pending.push(detailSaves);
+  }
+  if (privateStore.ownsTask(state.docDraft?.id)) pending.push(saveDoc());
+  if (privateStore.ownsTask(pendingDelete?.task.id)) pending.push(commitDelete());
+  return Promise.race([Promise.all(pending), new Promise((resolve) => setTimeout(resolve, 5000))]);
 }
 for (const type of ['pointerdown', 'keydown'])
   addEventListener(type, touchPrivate, { capture: true, passive: true });
@@ -121,8 +138,10 @@ const translated = (promise) =>
   promise.catch((error) => {
     throw error.key ? Error(tr(error.key)) : error;
   });
-function downloadText(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+function downloadText(name, text, type = 'text/plain') {
+  // Android's WebView cannot save blob: URLs, so the app shell writes the file.
+  if (window.AndroidApp?.saveFile) return window.AndroidApp.saveFile(name, type, text);
+  const url = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = name;
@@ -440,6 +459,11 @@ function languagePicker(id) {
     )
     .join('')}</select></label>`;
 }
+// Finishes what still needs the session: open edits and a delete waiting for its undo.
+async function leaveServer() {
+  closeDetail();
+  await Promise.all([detailSaves, saveDoc(), commitDelete()]);
+}
 function showLogin() {
   commitDelete();
   token = '';
@@ -453,6 +477,9 @@ function showLogin() {
   state.drafts = { task: '', memo: '', cells: ['', ''], doc: '' };
   state.doc = null;
   state.docDraft = null;
+  // Its photo and list belong to the server being left.
+  state.mealDraft = null;
+  state.revision = null;
   serverInfo = null;
   clearMediaCache();
   state.sessionSettings = null;
@@ -598,10 +625,26 @@ function backendFromInput(value) {
   return url.origin;
 }
 // Private lists are answered by the encrypted store; everything else goes to the backend.
+// Writes in flight and finished, so a background sync can tell that its answer is out of date.
+let writing = 0;
+let writes = 0;
 async function api(path, method = 'GET', data) {
+  if (method === 'GET') return request(path, method, data);
+  writing++;
+  try {
+    return await request(path, method, data);
+  } finally {
+    writing--;
+    writes++;
+  }
+}
+async function request(path, method, data) {
   try {
     if (path === '/images' && [state.doc, state.selected].some(privateStore.ownsTask))
       throw Object.assign(Error(), { key: 'privateImage' });
+    // An address being typed is not saved yet, so the store cannot recognize it.
+    if (path.startsWith('/ogp') && privateStore.ownsTask(state.doc))
+      throw Object.assign(Error(), { key: 'privateLink' });
     const local = privateStore.route(path, method, data);
     if (local) return await local;
     return privateStore.merge(path, method, await remoteApi(path, method, data));
@@ -609,6 +652,8 @@ async function api(path, method = 'GET', data) {
     throw error.key ? Error(tr(error.key)) : error;
   }
 }
+let leaving = false;
+addEventListener('pageshow', () => (leaving = false));
 async function remoteApi(path, method = 'GET', data) {
   const r = await fetch(backend + '/api' + path, {
     method,
@@ -620,6 +665,8 @@ async function remoteApi(path, method = 'GET', data) {
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
     },
     body: data instanceof Blob ? data : data ? JSON.stringify(data) : undefined,
+    // Lets the last saves finish after the page is gone.
+    keepalive: leaving,
   });
   // A proxy in front of the backend may answer with a non-JSON page.
   const result = await r.json().catch(() => ({}));
@@ -660,6 +707,8 @@ async function refresh() {
     scheduleDemoReset();
   }
   serverInfo ??= await fetchServerInfo(backend);
+  // Read first: a change made while the lists load is then picked up by the next sync.
+  state.revision = await fetchRevision();
   [state.lists, state.tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
   if (!modeAvailable(state.mode)) state.mode = 'task';
   state.tasks = withoutPendingDelete(state.tasks);
@@ -667,8 +716,96 @@ async function refresh() {
     state.view = state.lists[0]?.id || 'server';
   render();
 }
+const fetchRevision = async () =>
+  serverSupports('revision') ? (await api('/revision')).revision : null;
+// Shows edits made on other devices. It never redraws under someone's hands: while something is
+// open or being typed it waits for a later round.
+let lastInput = 0;
+for (const type of ['input', 'keydown', 'pointerdown'])
+  addEventListener(type, () => (lastInput = Date.now()), { capture: true, passive: true });
+function syncBlocked() {
+  const active = document.activeElement;
+  const typing =
+    active?.matches('input, textarea, select, [contenteditable="true"]') &&
+    // Everything in these survives a redraw.
+    !active.closest('#add-form, .search, .toolbar-sort');
+  return (
+    !token ||
+    !$('.sidebar') ||
+    document.visibilityState === 'hidden' ||
+    writing > 0 ||
+    state.saving ||
+    state.mealBusy ||
+    state.menu ||
+    !!state.voice ||
+    !!imageMenu ||
+    composing ||
+    !!docChanges() ||
+    !!$('#step-form input')?.value ||
+    !!document.querySelector('dialog[open], .list-context-menu, .is-reordering') ||
+    (typing && (active.closest('.doc-main') || Date.now() - lastInput < 60000))
+  );
+}
+let syncing = false;
+let lastFullSync = Date.now();
+async function sync() {
+  if (syncing || syncBlocked()) return;
+  // Servers without /revision are asked for everything, so less often.
+  if (!serverSupports('revision') && Date.now() - lastFullSync < 5 * 60000) return;
+  syncing = true;
+  const started = { backend, token, writes, unlocked: privateStore.unlocked };
+  const current = () =>
+    started.backend === backend &&
+    started.token === token &&
+    started.writes === writes &&
+    // Unlocking meanwhile adds private lists that this answer may lack.
+    started.unlocked === privateStore.unlocked &&
+    !syncBlocked();
+  try {
+    const revision = await fetchRevision();
+    if (revision && revision === state.revision) return;
+    if (privateStore.unlocked && !(await privateStore.reload(current))) return;
+    const [lists, tasks] = await Promise.all([api('/lists'), api(tasksPath)]);
+    if (!current()) return;
+    state.revision = revision;
+    lastFullSync = Date.now();
+    applySync(lists, withoutPendingDelete(tasks));
+  } catch {
+    // Offline or restarting: the next round tries again.
+  } finally {
+    syncing = false;
+  }
+}
+function applySync(lists, tasks) {
+  const byId = (items) => JSON.stringify([...items].sort((a, b) => (a.id < b.id ? -1 : 1)));
+  if (byId(lists) === byId(state.lists) && byId(tasks) === byId(state.tasks)) return;
+  const before = new Map(state.tasks.map((t) => [t.id, t]));
+  const after = new Map(tasks.map((t) => [t.id, t]));
+  // An open item takes the new text, except in fields edited here and not saved yet.
+  rebaseDraft(state.draft, before.get(state.draft?.id), after.get(state.draft?.id));
+  if (state.selected && !after.has(state.selected)) closeDetail(false);
+  // syncBlocked() has already ruled out unsaved document edits.
+  state.docDraft = null;
+  state.lists = lists;
+  state.tasks = tasks;
+  if (state.view !== 'server' && !lists.some((l) => l.id === state.view))
+    state.view = lists[0]?.id || 'server';
+  // The settings page has forms with nothing from the lists; it catches up on the next visit.
+  if (state.view !== 'server') render();
+}
+// Text being edited follows a newer saved version, except in fields changed here.
+function rebaseDraft(draft, before, after) {
+  if (!before || !after || draft?.id !== after.id) return;
+  for (const field of ['title', 'note', 'cells'])
+    if (field in draft && sameValue(draft[field], before[field]))
+      draft[field] = structuredClone(after[field]);
+}
 async function patch(id, data) {
   const task = await api('/tasks/' + id, 'PATCH', data);
+  // The answer may also hold another device's edits, which the drafts must not undo.
+  const before = state.tasks.find((t) => t.id === id);
+  rebaseDraft(state.draft, before, task);
+  rebaseDraft(state.docDraft, before, task);
   state.tasks = state.tasks.map((t) => (t.id === id ? task : t));
   render();
 }
@@ -683,7 +820,7 @@ function commitDelete() {
   const { task, timer } = pendingDelete;
   clearTimeout(timer);
   pendingDelete = null;
-  run(() => api('/tasks/' + task.id, 'DELETE'));
+  return run(() => api('/tasks/' + task.id, 'DELETE'));
 }
 function deleteTask(task) {
   commitDelete();
@@ -715,10 +852,11 @@ let detailSaves = Promise.resolve();
 function saveDraft(field) {
   const draft = state.draft;
   if (!draft) return detailSaves;
-  const value = field === 'cells' ? [...draft.cells] : draft[field];
   detailSaves = detailSaves.then(() =>
     run(async () => {
       const t = state.tasks.find((x) => x.id === draft.id);
+      // Read now: an earlier save in the queue may have brought in a newer version.
+      const value = field === 'cells' ? [...draft.cells] : draft[field];
       if (!t || sameValue(t[field], value)) return;
       if (
         field === 'title'
@@ -729,9 +867,24 @@ function saveDraft(field) {
       )
         throw Error(tr('contentRequired'));
       await patch(t.id, { [field]: value });
+      // patch() no longer sees this draft once the details are closed.
+      const saved = state.tasks.find((x) => x.id === t.id);
+      rebaseDraft(draft, t, saved);
     }),
   );
   return detailSaves;
+}
+// Private edits cannot count on a save while the page closes, as encrypting takes a moment, so
+// they are also saved during a pause in typing.
+let draftTimer = 0;
+function autosaveDraft(field) {
+  clearTimeout(draftTimer);
+  const draft = state.draft;
+  if (!privateStore.ownsTask(draft?.id)) return;
+  draftTimer = setTimeout(() => {
+    // An emptied field is left alone until the user leaves it.
+    if (state.draft === draft && [draft[field]].flat().some((v) => v.trim())) saveDraft(field);
+  }, 700);
 }
 function flushDraft() {
   const t = state.tasks.find((x) => x.id === state.draft?.id);
@@ -746,16 +899,11 @@ function openDetail(id) {
   if (state.selected !== id) closeDetail();
   state.selected = id;
 }
+// Goes through api() so private entries are encrypted here too, never sent as they are.
 addEventListener('pagehide', () => {
-  const send = (path, method, data) =>
-    fetch(backend + '/api' + path, {
-      method,
-      keepalive: true,
-      credentials: 'omit',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: data ? JSON.stringify(data) : undefined,
-    }).catch(() => {});
   if (!token) return;
+  leaving = true;
+  const send = (path, method, data) => api(path, method, data).catch(() => {});
   if (pendingDelete) send('/tasks/' + pendingDelete.task.id, 'DELETE');
   pendingDelete = null;
   const docChangeSet = docChanges();
@@ -893,6 +1041,20 @@ function bindSteps(t) {
           run(() => patch(t.id, { steps: t.steps.filter((s) => s.id !== b.dataset.removeStep) }))),
     );
 }
+// Items cannot move between private and regular lists, so only the possible ones are offered.
+const moveTargets = (t) => {
+  const isPrivate = !!state.lists.find((l) => l.id === t.listId)?.private;
+  return state.lists.filter((l) => !!l.private === isPrivate);
+};
+// A select keeps the refused choice when the save fails, so draw the saved one again.
+const moveTo = async (id, listId) => {
+  try {
+    await patch(id, { listId });
+  } catch (error) {
+    render();
+    throw error;
+  }
+};
 function detail(t) {
   const kind = t.kind || 'task';
   const draft = draftFor(t);
@@ -906,7 +1068,16 @@ function detail(t) {
     kind === 'task' && serverSupports('doc')
       ? `<button type="button" class="btn docify" data-docify><span aria-hidden="true">¶</span>${tr('docify')}</button>`
       : '';
-  return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea>${docify}</form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
+  return `<aside class="detail entry-${kind}"><div class="detail-top"><span>${tr('entryDetails', { kind: kindName(kind) })}</span><button type="button" class="icon-button" data-close aria-label="${tr('closeDetails')}">✕</button></div>${kind === 'table' ? tableEditor(draft.cells) : titleField}${steps}<label class="field">${tr('dueDate')}<input class="control" type="date" id="due" value="${esc(t.dueDate)}"></label><label class="field">${tr('list')}<select class="control" id="move">${moveTargets(
+    t,
+  )
+    .map(
+      (l) =>
+        `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(l.name)}</option>`,
+    )
+    .join(
+      '',
+    )}</select></label><form id="note-form" class="stack-form"><label for="note">${tr('note')}</label><textarea id="note" class="control" name="note" placeholder="${tr('notePlaceholder')}" maxlength="10000" ${kind === 'memo' ? 'required' : ''}>${esc(draft.note)}</textarea>${docify}</form><div class="detail-bottom"><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small><button type="button" class="btn btn-danger" data-delete-task>${tr('deleteEntry', { kind: kindName(kind) })}</button></div></aside>`;
 }
 // Documents open as their own page (#doc/<id>) so the browser and Android back buttons return
 // to the list. The body is a live-preview editor (see markdown.js) that never re-renders the page.
@@ -925,8 +1096,7 @@ function docDraftFor(t) {
   return state.docDraft;
 }
 // Fields that differ from the saved document, or null when there is nothing to save.
-function docChanges() {
-  const d = state.docDraft;
+function docChanges(d = state.docDraft) {
   const t = d && state.tasks.find((x) => x.id === d.id);
   if (!t) return null;
   const changes = {};
@@ -944,6 +1114,7 @@ function setDocStatus(d, status) {
     el.dataset.state = status;
   }
 }
+const pick = (from, keys) => Object.fromEntries(Object.keys(keys).map((k) => [k, from[k]]));
 let docSaves = Promise.resolve();
 let docTimer = 0;
 function scheduleDocSave() {
@@ -960,15 +1131,19 @@ function saveDoc() {
   if (!d) return docSaves;
   docSaves = docSaves.then(() =>
     run(async () => {
-      if (state.docDraft !== d) return;
-      const changes = docChanges();
+      // The page may be closed by now, but its text still has to be saved.
+      const changes = token && docChanges(d);
       if (!changes) return setDocStatus(d, 'saved');
       setDocStatus(d, 'saving');
       try {
         const saved = await api('/tasks/' + d.id, 'PATCH', changes);
-        state.tasks = state.tasks.map((x) => (x.id === d.id ? saved : x));
+        // The editor is not redrawn here. Fields that were not sent keep the text it shows, so
+        // another device's edit is not undone by the next save; sync() brings it in.
+        state.tasks = state.tasks.map((x) =>
+          x.id === d.id ? { ...saved, title: x.title, note: x.note, ...pick(saved, changes) } : x,
+        );
       } finally {
-        setDocStatus(d, docChanges() && state.docDraft === d ? 'unsaved' : 'saved');
+        setDocStatus(d, docChanges(d) ? 'unsaved' : 'saved');
       }
     }),
   );
@@ -1015,7 +1190,16 @@ function docPage(t) {
   const body = state.docRaw
     ? `<textarea id="doc-raw" class="doc-raw" aria-label="${tr('docSource')}" spellcheck="false"></textarea>`
     : `<div id="doc-editor" class="doc-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${tr('docBody')}" data-placeholder="${tr('docPlaceholder')}" spellcheck="false"></div>`;
-  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span>${serverSupports('images') ? `<button type="button" class="btn doc-image" data-doc-image title="${tr('insertImage')}" aria-label="${tr('insertImage')}"><span aria-hidden="true">🖼</span><span class="doc-image-label">${tr('image')}</span></button><input type="file" accept="image/*" multiple hidden data-image-input>` : ''}<button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${state.lists.map((l) => `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(listLabel(l))}</option>`).join('')}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
+  return `<main class="doc-main entry-doc"><header class="doc-bar"><div class="heading"><button class="mobile-toggle" data-mobile aria-label="${tr('showLists')}">☰</button><button type="button" class="doc-back" data-doc-back aria-label="${esc(tr('docBack', { name: list?.name ?? '' }))}"><span aria-hidden="true">‹</span><span class="doc-back-name">${esc(state.query ? tr('searchResults') : (list?.name ?? ''))}</span></button></div><div class="toolbar"><span class="doc-status" data-doc-status data-state="${d.status}" role="status">${tr(docStatusText[d.status])}</span>${serverSupports('images') ? `<button type="button" class="btn doc-image" data-doc-image title="${tr('insertImage')}" aria-label="${tr('insertImage')}"><span aria-hidden="true">🖼</span><span class="doc-image-label">${tr('image')}</span></button><input type="file" accept="image/*" multiple hidden data-image-input>` : ''}<button type="button" class="btn doc-mode" data-doc-raw aria-pressed="${state.docRaw}" title="${tr('docMarkdownMode')}">${tr('docMarkdown')}</button><button type="button" class="icon-button doc-delete" data-doc-delete aria-label="${tr('deleteEntry', { kind: kindName('doc') })}" title="${tr('deleteEntry', { kind: kindName('doc') })}">🗑</button></div></header><div class="doc-scroll"><article class="doc-page ${t.completed ? 'done' : ''}"><div class="doc-heading">${checkButton(t, 'data-doc-check')}<textarea id="doc-title" class="doc-title" rows="1" maxlength="500" placeholder="${tr('docUntitled')}" aria-label="${tr('docTitle')}"></textarea></div><div class="doc-props"><label>${tr('dueDate')}<input class="control" type="date" id="doc-due" value="${esc(t.dueDate)}"></label><label>${tr('list')}<select id="doc-list" class="control">${moveTargets(
+    t,
+  )
+    .map(
+      (l) =>
+        `<option value="${l.id}" ${l.id === t.listId ? 'selected' : ''}>${esc(listLabel(l))}</option>`,
+    )
+    .join(
+      '',
+    )}</select></label><small>${tr('createdAt', { date: new Date(t.createdAt).toLocaleDateString(dateLocale()) })}</small></div><details class="doc-steps" ${t.steps.length ? 'open' : ''}><summary>${tr('steps')}${t.steps.length ? ` <small>${tr('stepProgress', { done: t.steps.filter((s) => s.completed).length, total: t.steps.length })}</small>` : ''}</summary>${stepsEditor(t)}</details>${body}</article></div></main>`;
 }
 const autosize = (el) => {
   el.style.height = 'auto';
@@ -1111,11 +1295,17 @@ function hydrateMedia(root) {
     const url = card.dataset.card;
     card.dataset.state = 'loading';
     card.innerHTML = `<span class="card-body"><span class="card-site">${esc(hostOf(url))}</span><span class="card-desc">${tr('cardLoading')}</span></span>`;
-    cardInfo(url).then((info) => {
-      card.innerHTML = cardHtml(url, info);
-      card.dataset.state = info?.title ? 'ready' : 'bare';
-      card.querySelector('.card-image')?.addEventListener('error', (e) => e.target.remove());
-    });
+    const load = () => {
+      if (!card.isConnected) return;
+      cardInfo(url).then((info) => {
+        card.innerHTML = cardHtml(url, info);
+        card.dataset.state = info?.title ? 'ready' : 'bare';
+        card.querySelector('.card-image')?.addEventListener('error', (e) => e.target.remove());
+      });
+    };
+    // Each keystroke makes a new card; only an address that stays for a moment is looked up.
+    if (cards.has(url)) load();
+    else setTimeout(load, 500);
   });
 }
 // Image toolbar: a ratio button, a size-basis button and a px field. The two buttons open
@@ -1415,7 +1605,17 @@ function recordMeal(file, useAi) {
         return;
       }
       toast(tr('mealEstimating'));
-      const result = await api('/meals/estimate', 'POST', await mealPhoto(file));
+      let result;
+      try {
+        result = await api('/meals/estimate', 'POST', await mealPhoto(file));
+      } catch (error) {
+        // Signed out meanwhile: there is nowhere to record it.
+        if (!token) throw error;
+        await createMealDoc(file, listId, null);
+        render();
+        toast(tr('mealEstimateFailed', { error: error.message }));
+        return;
+      }
       state.mealDraft = { file, listId, result };
       openMealDraft();
     } finally {
@@ -1526,7 +1726,9 @@ function createLiveEditor(el, text, onChange) {
   };
   const inCode = (i) => lines.slice(0, i).filter((l) => /^\s*```/.test(l)).length % 2 === 1;
   function paint() {
-    const out = renderLines(lines.join('\n'), { cards: serverSupports('ogp') });
+    const out = renderLines(lines.join('\n'), {
+      cards: serverSupports('ogp') && !privateStore.ownsTask(state.doc),
+    });
     while (el.childNodes.length > out.length || (el.lastChild && el.lastChild.nodeName !== 'DIV'))
       el.lastChild.remove();
     [...el.childNodes].forEach((node, i) => node.nodeName !== 'DIV' && node.remove());
@@ -2007,7 +2209,7 @@ function bindDoc() {
   $('#doc-list').onchange = (e) =>
     run(async () => {
       await saveDoc();
-      await patch(d.id, { listId: e.target.value });
+      await moveTo(d.id, e.target.value);
     });
   $('#doc-due').onchange = (e) =>
     run(async () => {
@@ -2247,13 +2449,16 @@ function checkSession() {
   showLogin();
   toast(tr('sessionExpired'));
 }
-addEventListener(
-  'visibilitychange',
-  () => document.visibilityState === 'visible' && checkSession(),
-);
+addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  checkSession();
+  sync();
+});
+addEventListener('focus', () => sync());
 let renderedDay = today();
 setInterval(() => {
   checkSession();
+  sync();
   if (
     today() !== renderedDay &&
     token &&
@@ -2477,7 +2682,7 @@ function openListMenu(event, id) {
   const menu = document.createElement('div');
   menu.className = 'menu list-context-menu';
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = `<button role="menuitem" data-action="pin">${list.pinned ? tr('unpin') : tr('pin')}</button><button role="menuitem" data-action="appearance">${tr('setIconAndColor')}</button><button role="menuitem" data-action="rename">${tr('rename')}</button><button role="menuitem" class="danger" data-action="delete">${tr('delete')}</button>`;
+  menu.innerHTML = `<button role="menuitem" data-action="pin">${list.pinned ? tr('unpin') : tr('pin')}</button><button role="menuitem" data-action="appearance">${tr('setIconAndColor')}</button><button role="menuitem" data-action="rename">${tr('rename')}</button>${!list.private && serverSupports('meal-list') ? `<button role="menuitem" data-action="meal">${tr(list.meal ? 'unmakeMealList' : 'makeMealList')}</button>` : ''}<button role="menuitem" class="danger" data-action="delete">${tr('delete')}</button>`;
   document.body.append(menu);
   const rect = trigger.getBoundingClientRect();
   menu.style.left =
@@ -2524,6 +2729,11 @@ function openListMenu(event, id) {
         await api('/lists/' + id, 'PATCH', { pinned: !list.pinned });
         await refresh();
       });
+    if (action === 'meal')
+      run(async () => {
+        await api('/lists/' + id, 'PATCH', { meal: !list.meal });
+        await refresh();
+      });
     if (action === 'appearance' || action === 'rename') listDialog(list, action === 'appearance');
     if (action === 'delete') deleteList(list);
   };
@@ -2537,10 +2747,12 @@ function bindListMenus() {
     .forEach((b) => (b.onclick = () => listDialog(null, false, true)));
   document.querySelectorAll('[data-lock-private]').forEach(
     (b) =>
-      (b.onclick = () => {
-        lockPrivate();
-        toast(tr('privateLocked'));
-      }),
+      (b.onclick = () =>
+        run(async () => {
+          await flushPrivate();
+          lockPrivate();
+          toast(tr('privateLocked'));
+        })),
   );
   if ($('[data-rename]'))
     $('[data-rename]').onclick = () => listDialog(state.lists.find((l) => l.id === state.view));
@@ -2629,14 +2841,7 @@ function bind() {
       run(async () => {
         // Private lists stay encrypted; the export holds only what the server can read.
         const [lists, tasks] = await Promise.all([remoteApi('/lists'), remoteApi(tasksPath)]);
-        const url = URL.createObjectURL(
-          new Blob([exportCsv(lists, tasks)], { type: 'text/csv;charset=utf-8' }),
-        );
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `todo-${today()}.csv`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        downloadText(`todo-${today()}.csv`, exportCsv(lists, tasks), 'text/csv');
       });
     $('#csv-form').elements.csv.onchange = (event) => {
       $('[data-file-name]').textContent = event.target.files[0]?.name || tr('noFileChosen');
@@ -2668,6 +2873,7 @@ function bind() {
     $('[data-logout]').onclick = () =>
       run(async () => {
         try {
+          await leaveServer();
           await api('/auth/logout', 'POST', {});
         } finally {
           showLogin();
@@ -2840,7 +3046,11 @@ function bind() {
       sessionStorage.removeItem(serverProfileKey());
       render();
     };
-    $('[data-change-server]').onclick = () => showLogin();
+    $('[data-change-server]').onclick = () =>
+      run(async () => {
+        await leaveServer();
+        showLogin();
+      });
     if ($('[data-check-updates]'))
       $('[data-check-updates]').onclick = () =>
         run(async () => {
@@ -3058,7 +3268,7 @@ function bind() {
   }
   $('#add-form').onsubmit = (e) => {
     e.preventDefault();
-    if (state.saving) return;
+    if (state.saving || state.mode === 'meal') return;
     stopVoice(true);
     const mode = state.mode;
     const payload =
@@ -3108,6 +3318,7 @@ function bind() {
     if (!input) continue;
     input.oninput = () => {
       draft[field] = input.value;
+      autosaveDraft(field);
     };
     input.onchange = () => saveDraft(field);
   }
@@ -3118,7 +3329,7 @@ function bind() {
     };
   $('#note-form').onsubmit = (e) => e.preventDefault();
   $('#due').onchange = (e) => run(() => patch(t.id, { dueDate: e.target.value }));
-  $('#move').onchange = (e) => run(() => patch(t.id, { listId: e.target.value }));
+  $('#move').onchange = (e) => run(() => moveTo(t.id, e.target.value));
   if ($('#step-form')) bindSteps(t);
   if ($('[data-docify]'))
     $('[data-docify]').onclick = () =>
@@ -3144,6 +3355,7 @@ function bind() {
     document.querySelectorAll('#edit-cells [data-cell-index]').forEach((input) => {
       input.oninput = () => {
         draft.cells[Number(input.dataset.cellIndex)] = input.value;
+        autosaveDraft('cells');
       };
       input.onchange = () => saveDraft('cells');
       input.onkeydown = (e) => {

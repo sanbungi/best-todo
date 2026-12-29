@@ -82,6 +82,11 @@ if (process.env.SEED_DATA === 'true' && !demoMode) {
 }
 const nextDemoResetAt = demoMode ? startDemo(db) : null;
 const build = buildInfo();
+// Changes whenever anything is written, so clients can poll cheaply for other devices' edits.
+// Every write goes through this one connection; the prefix tells restarts apart.
+const bootId = randomBytes(6).toString('base64url');
+const changeCount = db.prepare('SELECT total_changes() AS n');
+const revision = () => `${bootId}-${changeCount.get().n}`;
 const allowedOrigins = (process.env.CORS_ORIGINS || '')
   .split(',')
   .map((v) => v.trim())
@@ -308,6 +313,8 @@ export const server = http.createServer(async (req, res) => {
             'ogp',
             'passkey',
             'vault',
+            'revision',
+            'meal-list',
             ...(process.env.MCP_ENABLED === 'true' && !demoMode ? ['mcp'] : []),
             ...(process.env.OPENROUTER_API_KEY && !demoMode ? ['meal-ai'] : []),
           ],
@@ -360,13 +367,22 @@ export const server = http.createServer(async (req, res) => {
         return send(200, { deleted: true });
       }
       if (p === '/api/meals/estimate' && method === 'POST') {
-        if (demoMode) fail(403, 'demoSessionLocked');
+        if (demoMode) fail(403, 'mealDemo');
         const image = await rawBody(req, 1500000);
         const type = imageTypes.find(([, matches]) => matches(image))?.[0];
         if (!['image/jpeg', 'image/png', 'image/webp'].includes(type))
           fail(415, 'unsupportedImage');
-        return send(200, await estimateMeal(image, type));
+        return send(
+          200,
+          await estimateMeal(
+            image,
+            type,
+            undefined,
+            requestLanguage(req.headers['accept-language']),
+          ),
+        );
       }
+      if (p === '/api/revision' && method === 'GET') return send(200, { revision: revision() });
       if (p === '/api/images' && method === 'POST') {
         const data = await rawBody(req, imageBytes);
         const type = imageTypes.find(([, matches]) => matches(data))?.[0];
@@ -437,6 +453,8 @@ export const server = http.createServer(async (req, res) => {
               (!completable(kind) && item.completed)
             )
               fail(400, 'invalidFlags');
+            // Optional: files exported before meal lists existed do not have it.
+            if (!['boolean', 'undefined'].includes(typeof item.listMeal)) fail(400, 'invalidMeal');
             if (!Array.isArray(item.steps) || item.steps.length > 100) fail(400, 'invalidSteps');
             const steps = item.steps.map((s) => {
               if (!s || typeof s.completed !== 'boolean') fail(400, 'invalidSteps');
@@ -486,7 +504,11 @@ export const server = http.createServer(async (req, res) => {
           for (const item of items) {
             if (!lists.has(item.list)) {
               const id = randomUUID();
-              db.prepare('INSERT INTO lists (id,name) VALUES (?,?)').run(id, item.list);
+              db.prepare('INSERT INTO lists (id,name,meal) VALUES (?,?,?)').run(
+                id,
+                item.list,
+                +(item.listMeal === true),
+              );
               lists.set(item.list, id);
             }
             insert.run(

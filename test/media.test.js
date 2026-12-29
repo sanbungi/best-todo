@@ -62,7 +62,15 @@ test('images upload, are served back only with a session, and survive a restart'
   try {
     const { base, auth } = server;
     const health = await (await fetch(base + '/api/health')).json();
-    assert.deepEqual(health.features, ['doc', 'images', 'ogp', 'passkey', 'vault']);
+    assert.deepEqual(health.features, [
+      'doc',
+      'images',
+      'ogp',
+      'passkey',
+      'vault',
+      'revision',
+      'meal-list',
+    ]);
     const upload = (body, type = 'image/png') =>
       fetch(base + '/api/images', {
         method: 'POST',

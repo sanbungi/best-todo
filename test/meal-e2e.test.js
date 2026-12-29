@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,6 +96,7 @@ async function withApp(env, run) {
       await browser?.close();
       child.kill();
       frontend.kill();
+      if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
       await rm(dataDir, { recursive: true, force: true });
     }
   } finally {

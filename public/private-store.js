@@ -10,8 +10,9 @@ const fail = (key) => {
 };
 const id = () => globalThis.crypto.randomUUID();
 const now = () => new Date().toISOString();
-const text = (value, max = 500) => {
-  if (typeof value !== 'string' || value.length > max || !value.trim()) fail('invalidEntry');
+const text = (value, max = 500, empty = false) => {
+  if (typeof value !== 'string' || value.length > max || (!empty && !value.trim()))
+    fail('invalidEntry');
   return value.trim();
 };
 // The same derived titles the server gives memos and table rows.
@@ -52,7 +53,7 @@ export function createPrivateStore(remote) {
   async function patchList(listId, data) {
     const next = { ...lists.get(listId) };
     if ('name' in data) next.name = text(data.name, 100);
-    if ('icon' in data) next.icon = text(data.icon, 8);
+    if ('icon' in data) next.icon = text(data.icon, 8, true);
     if ('color' in data) next.color = data.color;
     if ('pinned' in data) next.pinned = Number(data.pinned);
     await save('list', next);
@@ -124,24 +125,34 @@ export function createPrivateStore(remote) {
     }
   }
 
+  // stillCurrent: checked once the data is in, so a slow reload cannot undo a newer change.
+  async function load(dataKey, stillCurrent = () => true) {
+    const items = await remote('/vault/items');
+    const opened = await Promise.all(
+      items.map(async (item) => ({
+        id: item.id,
+        ...(await decryptItem(dataKey, item.id, item.data)),
+      })),
+    );
+    if (!stillCurrent()) return false;
+    key = dataKey;
+    lists.clear();
+    tasks.clear();
+    for (const item of opened) (item.type === 'list' ? lists : tasks).set(item.id, item.value);
+    // An entry whose list is gone (e.g. a failed delete) would be unreachable; show nothing.
+    for (const t of tasks.values()) if (!isList(t.listId)) tasks.delete(t.id);
+    return true;
+  }
+
   return {
     get unlocked() {
       return !!key;
     },
-    async unlock(dataKey) {
-      const items = await remote('/vault/items');
-      const opened = await Promise.all(
-        items.map(async (item) => ({
-          id: item.id,
-          ...(await decryptItem(dataKey, item.id, item.data)),
-        })),
-      );
-      key = dataKey;
-      lists.clear();
-      tasks.clear();
-      for (const item of opened) (item.type === 'list' ? lists : tasks).set(item.id, item.value);
-      // An entry whose list is gone (e.g. a failed delete) would be unreachable; show nothing.
-      for (const t of tasks.values()) if (!isList(t.listId)) tasks.delete(t.id);
+    unlock: (dataKey) => load(dataKey),
+    // Reads the items again, for changes made on another device.
+    reload: (stillCurrent) => {
+      const current = key;
+      return load(current, () => key === current && stillCurrent());
     },
     lock() {
       key = null;

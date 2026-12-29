@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -156,6 +157,7 @@ test('server keeps only ciphertext and needs proof to replace the keyring', asyn
     assert.equal(reopened.route('/lists/' + list.id, 'DELETE'), undefined);
   } finally {
     child.kill();
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
     await rm(dir, { recursive: true, force: true });
   }
 });

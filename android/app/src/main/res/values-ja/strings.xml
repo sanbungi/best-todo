@@ -9,4 +9,6 @@
     <string name="open_download_page">ダウンロードページを開く</string>
     <string name="release_notes">リリースノート</string>
     <string name="later">後で</string>
+    <string name="file_saved">ファイルを保存しました</string>
+    <string name="file_save_failed">ファイルを保存できませんでした</string>
 </resources>

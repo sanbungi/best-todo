@@ -153,7 +153,15 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     await req('/tasks', 'POST', { kind: 'memo', listId: l.id, note: '' }, 400);
     // Documents: named on creation, body kept exactly as typed, longer limit than notes.
     const health = await (await fetch(base + '/api/health')).json();
-    assert.deepEqual(health.features, ['doc', 'images', 'ogp', 'passkey', 'vault']);
+    assert.deepEqual(health.features, [
+      'doc',
+      'images',
+      'ogp',
+      'passkey',
+      'vault',
+      'revision',
+      'meal-list',
+    ]);
     // The settings page shows which build the server runs.
     assert.match(health.version, /\S/);
     assert.match(health.commit, /^[0-9a-f]{40}$/);
@@ -221,6 +229,15 @@ test('API lifecycle, validation, persistence and cascading deletion', async () =
     assert.equal((await invalidTitle('fr, ja;q=0.5')).error, 'タスク名が不正です');
     await req('/tasks', 'POST', { title: 'test', listId: 'missing' }, 404);
     await req('/lists/inbox', 'DELETE');
+    // The revision moves with every write and only with writes.
+    const { revision } = await req('/revision');
+    await req('/lists');
+    assert.equal((await req('/revision')).revision, revision);
+    const meals = await req('/lists/' + l.id, 'PATCH', { meal: true });
+    assert.equal(!!meals.meal, true);
+    assert.notEqual((await req('/revision')).revision, revision);
+    await req('/lists/' + l.id, 'PATCH', { meal: 'yes' }, 400);
+    await req('/lists/' + l.id, 'PATCH', { meal: false });
     const denied = await fetch(base + '/api/lists', {
       headers: { Origin: 'https://evil.example' },
     });
